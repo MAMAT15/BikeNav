@@ -1,16 +1,57 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:bike_nav/api_client.dart';
 import 'package:bike_nav/auth_gateway.dart';
 import 'package:bike_nav/main.dart';
 
 import 'fake_auth_gateway.dart';
 
+/// A backend that answers GET /account/me with [bikeProfile] and records
+/// what PUT /account/bike-profile receives.
+class FakeBackend {
+  Map<String, dynamic>? bikeProfile;
+  Map<String, dynamic>? savedProfile;
+  String? authHeader;
+
+  FakeBackend({this.bikeProfile});
+
+  MockClient get client => MockClient((request) async {
+    authHeader = request.headers['Authorization'];
+    if (request.method == 'GET' && request.url.path == '/account/me') {
+      return http.Response(
+        jsonEncode({
+          'email': 'rider@example.com',
+          'fullName': 'Test Rider',
+          'role': 'user',
+          'bikeProfile': bikeProfile,
+        }),
+        200,
+      );
+    }
+    if (request.method == 'PUT' &&
+        request.url.path == '/account/bike-profile') {
+      savedProfile = jsonDecode(request.body) as Map<String, dynamic>;
+      bikeProfile = savedProfile;
+      return http.Response(jsonEncode({'bikeProfile': savedProfile}), 200);
+    }
+    return http.Response(jsonEncode({'error': 'Not found'}), 404);
+  });
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     authGateway = FakeAuthGateway();
+    // No test reaches the real backend.
+    ApiClient.httpClient = MockClient(
+      (_) async => http.Response(jsonEncode({'error': 'Not found'}), 404),
+    );
   });
 
   testWidgets('shows account options on launch', (tester) async {
@@ -37,10 +78,15 @@ void main() {
       currentEmail: 'rider@example.com',
       fullName: 'Test Rider',
     );
-    await BikeProfileStore.save(
-      'rider@example.com',
-      const BikeProfile(name: 'City bike', type: 'City / commuter', isElectric: false),
+    final backend = FakeBackend(
+      bikeProfile: {
+        'name': 'City bike',
+        'type': 'City / commuter',
+        'isElectric': false,
+        'electricClass': null,
+      },
     );
+    ApiClient.httpClient = backend.client;
     tester.view.physicalSize = const Size(780, 1200);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
@@ -62,8 +108,35 @@ void main() {
     await tester.tap(find.text('Save bike profile'));
     await tester.pumpAndSettle();
 
-    final account = await AuthService.findAccount('rider@example.com');
-    expect(account?.bikeProfile?.name, 'Updated city bike');
+    expect(backend.savedProfile, {
+      'name': 'Updated city bike',
+      'type': 'City / commuter',
+      'isElectric': false,
+      'electricClass': null,
+    });
+    expect(backend.authHeader, 'Bearer test-token');
+  });
+
+  testWidgets('shows the backend error when the bike profile cannot load', (
+    tester,
+  ) async {
+    authGateway = FakeAuthGateway(currentEmail: 'rider@example.com');
+    ApiClient.httpClient = MockClient(
+      (_) async => http.Response(
+        jsonEncode({'error': 'Something went wrong. Try again.'}),
+        500,
+      ),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(home: BikeProfileScreen(userEmail: 'rider@example.com')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Could not load bike profile: Something went wrong. Try again.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows route search controls', (tester) async {
@@ -96,10 +169,14 @@ void main() {
       currentEmail: 'rider@example.com',
       fullName: 'Test Rider',
     );
-    await BikeProfileStore.save(
-      'rider@example.com',
-      const BikeProfile(name: 'Commuter', type: 'Road', isElectric: false),
-    );
+    ApiClient.httpClient = FakeBackend(
+      bikeProfile: {
+        'name': 'Commuter',
+        'type': 'Road',
+        'isElectric': false,
+        'electricClass': null,
+      },
+    ).client;
     tester.view.physicalSize = const Size(780, 1200);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
