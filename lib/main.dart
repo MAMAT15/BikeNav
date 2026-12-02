@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
+import 'api_client.dart';
 import 'auth_gateway.dart';
 import 'config.dart';
 import 'screens/add_path.dart';
@@ -132,56 +133,34 @@ class AuthService {
 
   static Future<void> signOut() => authGateway.signOut();
 
-  // Gets the signed-in rider and their bike profile saved on this device.
+  // Gets the signed-in rider and their bike profile from the backend.
+  // The backend creates the rider's profile row on the first call.
   static Future<Account?> findAccount(String email) async {
     final signedIn = authGateway.currentEmail;
     if (signedIn == null || signedIn.toLowerCase() != email.toLowerCase()) {
       return null;
     }
+    final me = await ApiClient.getJson('/account/me');
+    final bike = me['bikeProfile'];
     return Account(
-      fullName: authGateway.fullName ?? '',
+      fullName: me['fullName'] as String? ?? authGateway.fullName ?? '',
       email: signedIn,
-      bikeProfile: await BikeProfileStore.load(signedIn),
+      bikeProfile: bike is Map
+          ? BikeProfile.fromMap(Map<String, dynamic>.from(bike))
+          : null,
     );
   }
 
-  // Checks that this rider is signed in before saving their bike profile.
+  // Saves the signed-in rider's bike profile on the backend.
   static Future<void> saveBikeProfile(
     String email,
     BikeProfile bikeProfile,
   ) async {
-    if (await findAccount(email) == null) {
-      throw StateError('Could not find the account for this bike profile.');
-    }
-    await BikeProfileStore.save(email, bikeProfile);
-  }
-}
-
-/// TEMPORARY (Phase 1 only): keeps bike profiles on the phone until the
-/// backend exists. Deleted in Phase 3.
-class BikeProfileStore {
-  static const String _key = 'bike_nav_bike_profiles';
-
-  static Future<BikeProfile?> load(String email) async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getString(_key);
-    if (data == null) return null;
-    final profiles = jsonDecode(data) as Map<String, dynamic>;
-    final saved = profiles[email.toLowerCase()];
-    return saved is Map
-        ? BikeProfile.fromMap(Map<String, dynamic>.from(saved))
-        : null;
-  }
-
-  static Future<void> save(String email, BikeProfile profile) async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getString(_key);
-    final profiles = data == null
-        ? <String, dynamic>{}
-        : jsonDecode(data) as Map<String, dynamic>;
-    profiles[email.toLowerCase()] = profile.toMap();
-    final saved = await prefs.setString(_key, jsonEncode(profiles));
-    if (!saved) throw StateError('Could not save bike profile.');
+    await ApiClient.sendJson(
+      'PUT',
+      '/account/bike-profile',
+      bikeProfile.toMap(),
+    );
   }
 }
 
