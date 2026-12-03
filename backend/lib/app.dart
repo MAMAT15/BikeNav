@@ -6,18 +6,21 @@ import 'account_routes.dart';
 import 'auth.dart';
 import 'http_util.dart';
 import 'navigation_routes.dart';
+import 'transit_routes.dart';
 
 /// The whole API: logging, error handling, the sign-in check and the routes.
 Handler buildHandler({
   required Pool<void> db,
   required TokenVerifier verifier,
   required int verifyThreshold,
+  TransitFeedFetcher? transitFeedFetcher,
 }) {
   final router = Router(notFoundHandler: (_) => jsonError(404, 'Not found.'))
     ..get('/health', (Request _) => jsonResponse({'ok': true}));
 
   AccountRoutes(db).mount(router);
   NavigationRoutes(db, verifyThreshold: verifyThreshold).mount(router);
+  TransitRoutes(fetch: transitFeedFetcher).mount(router);
 
   return const Pipeline()
       .addMiddleware(logRequestLines())

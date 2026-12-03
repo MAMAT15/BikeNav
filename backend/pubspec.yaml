@@ -6,10 +6,13 @@ version: 1.0.0
 environment:
   sdk: ^3.13.7
 dependencies:
+  archive: ^4.6.0
+  gtfs_realtime_bindings: ^1.2.0
   jose: ^0.3.5+2
   postgres: ^3.7.0
   shelf: ^1.4.3
   shelf_router: ^1.1.5
 dev_dependencies:
+  fixnum: ^1.1.1
   lints: ^6.1.0
   test: ^1.33.0
