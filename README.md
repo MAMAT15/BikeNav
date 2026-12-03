@@ -40,7 +40,7 @@ The app supports:
 - The ability to avoid ferries when needed
 - Optional NYC Subway routing
 
-The MTA schedule download is about 20 MB on first use and refreshes hourly. It is not a real-time feed, and published schedules may not include every service change.
+Subway itinerary planning uses the published GTFS schedule through the backend, so the app no longer downloads the full schedule to the phone. The backend caches the schedule and returns compact station and itinerary results. Live subway arrivals use MTA's public GTFS-Realtime feeds. Ferry terminals, route names, and live arrival predictions come from NYC Ferry's public GTFS and GTFS-Realtime feeds.
 
 ### Community path tracking
 
@@ -83,15 +83,15 @@ lib/
     community_paths.dart     # Displays and confirms community paths
     route_preferences.dart   # Bike and route preference settings
   services/
-    mta_subway_service.dart  # Loads and processes MTA schedule data
+    mta_api_service.dart     # Loads live subway and ferry arrivals
+    mta_subway_service.dart  # Requests compact subway station and itinerary data
     path_service.dart        # Handles local community path storage
 
 test/
   community_paths_test.dart          # Tests community path features
   fake_auth_gateway.dart             # Fake authentication service for testing
-  mta_subway_service_test.dart        # Tests MTA schedule functionality
+  mta_subway_service_test.dart        # Tests backend subway itinerary requests
   route_preferences_test.dart        # Tests route preference settings
-  train_station_selection_test.dart  # Tests train station selection
   widget_test.dart                   # Flutter widget tests
 
 supabase/
@@ -265,6 +265,7 @@ BikeNav requires an internet connection for:
 - Bicycle route requests
 - Supabase authentication
 - MTA schedule downloads
+- Live subway and NYC Ferry feed requests
 
 Location permission must be enabled for GPS-based navigation and route recording.
 
@@ -453,7 +454,9 @@ build/app/outputs/flutter-apk/app-release.apk
 - Supabase is used for account authentication.
 - Bike profiles are currently stored locally using SharedPreferences.
 - Community paths are currently stored locally through PathService. Server-side community path storage is not yet integrated.
-- The MTA timetable uses published schedule data, not real-time train arrivals or service alerts.
+- Subway itinerary planning uses the published GTFS timetable; station markers show live arrivals from MTA's public GTFS-Realtime feeds.
+- Selecting a ferry terminal shows live arrival predictions from NYC Ferry's public GTFS-Realtime feed.
+- MTA and NYC Ferry feeds are consumed directly by the authenticated backend.
 - Place search uses Photon, and bicycle routes are requested from Valhalla.
 - The map uses OpenStreetMap-based map tiles. Follow the tile provider's usage policy when deploying the app to more users.
 

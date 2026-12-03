@@ -16,6 +16,7 @@ import 'auth_gateway.dart';
 import 'config.dart';
 import 'screens/add_path.dart';
 import 'screens/community_paths.dart';
+import 'services/mta_api_service.dart';
 import 'services/mta_subway_service.dart';
 import 'services/path_service.dart';
 import 'screens/route_preferences.dart';
@@ -688,7 +689,6 @@ class _MapScreenState extends State<MapScreen> {
   PlaceSuggestion? _selectedOrigin;
   PlaceSuggestion? _selectedDestination;
   List<MtaStation> _trainRouteStations = const [];
-  MtaSubwayData? _mtaSubwayData;
   LatLng? _currentLocation;
   LatLng? _routeStart;
   LatLng? _routeEnd;
@@ -701,7 +701,6 @@ class _MapScreenState extends State<MapScreen> {
   String _routeSummary = 'Search for a destination to plan your ride.';
   String _navigationMessage = '';
   bool _isLoading = false;
-  bool _isLoadingMta = false;
   bool _isNavigating = false;
   bool _isRecalculating = false;
   bool _showNavigationPanel = false;
@@ -896,20 +895,92 @@ class _MapScreenState extends State<MapScreen> {
       }
     });
     FocusScope.of(context).unfocus();
+    if (suggestion.category == 'Ferry terminal') {
+      unawaited(_showFerrySchedule(suggestion));
+    }
   }
 
-  // Loads the timetable once and reuses it for later train route searches.
-  Future<MtaSubwayData> _loadMtaSubwayData() async {
-    final loaded = _mtaSubwayData;
-    if (loaded != null) return loaded;
-    if (mounted) setState(() => _isLoadingMta = true);
-    try {
-      final data = await MtaSubwayService.load();
-      if (mounted) setState(() => _mtaSubwayData = data);
-      return data;
-    } finally {
-      if (mounted) setState(() => _isLoadingMta = false);
-    }
+  Future<void> _showFerrySchedule(PlaceSuggestion terminal) async {
+    final arrivals = MtaApiService.ferryArrivalsNear(
+      terminal.point,
+      terminalName: terminal.label,
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: FutureBuilder<List<MtaApiArrival>>(
+          future: arrivals,
+          builder: (context, snapshot) {
+            final items = snapshot.data ?? const <MtaApiArrival>[];
+            return Padding(
+              padding: const EdgeInsets.all(20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 440),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      terminal.label,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 4),
+                    const Text('Live NYC Ferry arrivals'),
+                    const SizedBox(height: 12),
+                    if (snapshot.connectionState != ConnectionState.done)
+                      const Center(child: CircularProgressIndicator())
+                    else if (snapshot.hasError)
+                      Text('Could not load ferry arrivals: ${snapshot.error}')
+                    else if (items.isEmpty)
+                      const Text(
+                        'No live ferry arrivals are currently available.',
+                      )
+                    else
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          itemBuilder: (context, index) {
+                            final arrival = items[index];
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                child: Icon(
+                                  Icons.directions_boat_outlined,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onPrimaryContainer,
+                                ),
+                              ),
+                              title: Text(
+                                '${arrival.route} · ${arrival.destination}',
+                              ),
+                              subtitle: Text(
+                                '${arrival.minutes} min · '
+                                '${arrival.realtime ? 'Live' : 'Scheduled estimate'}',
+                              ),
+                              trailing: Text(
+                                TimeOfDay.fromDateTime(arrival.arrivalTime)
+                                    .format(context),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Live arrival predictions from the public NYC Ferry feed.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   // Resolves the start/end points, plans bike and optional train routes, then displays the best result.
@@ -928,7 +999,7 @@ class _MapScreenState extends State<MapScreen> {
       _isLoading = true;
       _showNavigationPanel = false;
       _routeSummary = useTrains
-          ? 'Loading the MTA timetable and planning your trip...'
+          ? 'Checking subway schedules and planning your trip...'
           : 'Finding a bike route...';
       _directions = const [];
     });
@@ -948,8 +1019,18 @@ class _MapScreenState extends State<MapScreen> {
               destination,
               near: _currentLocation ?? _mapController.camera.center,
             );
-      final mtaData = useTrains ? await _loadMtaSubwayData() : null;
-      final trainStations = mtaData?.nearestStationPair(start: start, end: end);
+      ({MtaStation boarding, MtaStation exit})? trainStations;
+      Object? trainPlanningError;
+      if (useTrains) {
+        try {
+          trainStations = await MtaSubwayService.nearestStationPair(
+            start: start,
+            end: end,
+          );
+        } catch (error) {
+          trainPlanningError = error;
+        }
+      }
       // With trains on, a bike-only route that cannot be planned should not
       // rule out a train trip, so its error is kept until both are tried.
       RouteResult? bikeRoute;
@@ -970,25 +1051,27 @@ class _MapScreenState extends State<MapScreen> {
       if (useTrains) {
         // A train trip that cannot be planned falls back to riding.
         RouteResult? trainRoute;
+        Object? trainRouteError;
         try {
-          final data = mtaData;
           final stations = trainStations;
-          if (data != null && stations != null) {
+          if (stations != null) {
             trainRoute = await RouteService.planBikeTrainRoute(
               start: start,
               end: end,
-              mtaData: data,
               boardingStation: stations.boarding,
               exitStation: stations.exit,
               avoidFerries: _avoidFerries,
               preferences: _routePreferences,
             );
           }
-        } catch (_) {
+        } catch (error) {
+          trainRouteError = error;
           trainRoute = null;
         }
         if (bikeRoute == null && trainRoute == null) {
-          throw bikeError ?? Exception('No bike route was returned.');
+          throw bikeError ??
+              trainPlanningError ??
+              Exception('No bike route was returned.');
         }
         final choice = RouteService.chooseTripRoute(
           bikeRoute: bikeRoute,
@@ -996,7 +1079,11 @@ class _MapScreenState extends State<MapScreen> {
           preferences: _routePreferences,
         );
         route = choice.route;
-        notice = choice.notice;
+        notice =
+            choice.notice ??
+            (trainPlanningError != null || trainRouteError != null
+                ? 'No subway itinerary is available; showing a bike-only route.'
+                : null);
       }
       if (route == null) throw Exception('No bike route was returned.');
       final plannedRoute = route;
@@ -1198,67 +1285,87 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
-  // Shows the station's scheduled departures when a rider taps an MTA stop.
+  // Shows live arrivals for a subway station when a rider taps its marker.
   void _showMtaStationDetails(MtaStation station, MtaTrainLeg? nextLeg) {
-    final data = _mtaSubwayData;
-    if (data == null) return;
-    final departures = nextLeg == null
-        ? const <MtaDeparture>[]
-        : data.nextDepartures(
-            station.id,
-            after: DateTime.now(),
-            route: nextLeg.route,
-            headsign: nextLeg.headsign,
-          );
+    final arrivals = MtaApiService.subwayArrivalsNearStation(
+      station,
+      route: nextLeg?.route,
+    );
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(station.name, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              Text(
-                'Lines: ${station.routes.isEmpty ? 'No scheduled service found' : station.routes.join(', ')}',
-              ),
-              const SizedBox(height: 12),
-              if (nextLeg == null)
-                Text('Trip ends here at ${station.name}; no onward departures.')
-              else if (departures.isEmpty)
-                Text(
-                  'No upcoming ${nextLeg.route} trains to '
-                  '${nextLeg.toStation} in the next two hours.',
-                )
-              else
-                for (final departure in departures)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: const Color(0xFF2878F0),
-                      child: Text(
-                        departure.route,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
+        child: FutureBuilder<List<MtaApiArrival>>(
+          future: arrivals,
+          builder: (context, snapshot) {
+            final items = snapshot.data ?? const <MtaApiArrival>[];
+            return Padding(
+              padding: const EdgeInsets.all(20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 440),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      station.name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Lines: ${station.routes.isEmpty ? 'No scheduled service found' : station.routes.join(', ')}',
+                    ),
+                    const SizedBox(height: 12),
+                    if (snapshot.connectionState != ConnectionState.done)
+                      const Center(child: CircularProgressIndicator())
+                    else if (snapshot.hasError)
+                      Text('Could not load live arrivals: ${snapshot.error}')
+                    else if (items.isEmpty)
+                      const Text(
+                        'No live subway arrivals are currently available.',
+                      )
+                    else
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          itemBuilder: (context, index) {
+                            final arrival = items[index];
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: const Color(0xFF2878F0),
+                                child: Text(
+                                  arrival.route,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              title: Text(arrival.destination),
+                              subtitle: Text(
+                                '${arrival.minutes} min · '
+                                '${arrival.realtime ? 'Live' : 'Scheduled estimate'}',
+                              ),
+                              trailing: Text(
+                                TimeOfDay.fromDateTime(arrival.arrivalTime)
+                                    .format(context),
+                              ),
+                            );
+                          },
                         ),
                       ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Live arrivals use public MTA feeds. Subway itinerary planning still uses the published GTFS schedule.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
                     ),
-                    title: Text(departure.headsign),
-                    trailing: Text(
-                      TimeOfDay.fromDateTime(departure.departure)
-                          .format(context),
-                    ),
-                  ),
-              const SizedBox(height: 4),
-              const Text(
-                'Published schedule only; delays and service changes are not included.',
-                style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ],
+                ),
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -1743,8 +1850,8 @@ class _MapScreenState extends State<MapScreen> {
                             child: Align(
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                'Uses the published MTA timetable, not live arrivals. '
-                                'Check service notices and bike rules.',
+                                'Subway itineraries use the published timetable; '
+                                'station markers show live MTA arrivals.',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Colors.black54,
@@ -1752,17 +1859,6 @@ class _MapScreenState extends State<MapScreen> {
                               ),
                             ),
                           ),
-                          if (_isLoadingMta)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                'Downloading MTA schedule (about 20 MB)...',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ),
                         ],
                       ],
                     ),
@@ -2339,7 +2435,6 @@ class RouteService {
   static Future<RouteResult> planBikeTrainRoute({
     required LatLng start,
     required LatLng end,
-    required MtaSubwayData mtaData,
     required MtaStation boardingStation,
     required MtaStation exitStation,
     bool avoidFerries = false,
@@ -2368,32 +2463,42 @@ class RouteService {
     }
     final bikeDistance = toBoarding.distanceMeters + fromExit.distanceMeters;
     final bikeDuration = toBoarding.durationSeconds + fromExit.durationSeconds;
-    final trainJourney = mtaData.findJourney(
+    final trainJourney = await MtaSubwayService.itinerary(
       startStationId: boardingStation.id,
       endStationId: exitStation.id,
       after: DateTime.now().add(
         Duration(seconds: toBoarding.durationSeconds.ceil()),
       ),
     );
-    if (trainJourney == null || trainJourney.isEmpty) {
+    if (trainJourney.isEmpty) {
       throw Exception(
         'No scheduled subway trip was found between '
         '${boardingStation.name} and ${exitStation.name}.',
       );
     }
 
-    final stationsById = {
-      for (final station in mtaData.stations) station.id: station,
-    };
+    final stationsById = <String, MtaStation>{};
     final trainStations = <MtaStation>[];
-    final includedStationIds = <String>{};
     for (final leg in trainJourney) {
-      for (final stationId in [leg.fromStationId, leg.toStationId]) {
-        final station = stationsById[stationId];
-        if (station != null && includedStationIds.add(stationId)) {
-          trainStations.add(station);
-        }
+      if (leg.pathPoints.isEmpty) continue;
+      final from = MtaStation(
+        id: leg.fromStationId,
+        name: leg.fromStation,
+        point: leg.pathPoints.first,
+        routes: [leg.route],
+      );
+      final to = MtaStation(
+        id: leg.toStationId,
+        name: leg.toStation,
+        point: leg.pathPoints.last,
+        routes: [leg.route],
+      );
+      stationsById.putIfAbsent(from.id, () => from);
+      stationsById.putIfAbsent(to.id, () => to);
+      if (trainStations.isEmpty || trainStations.last.id != from.id) {
+        trainStations.add(from);
       }
+      trainStations.add(to);
     }
     final journeyDirections = <RouteInstruction>[];
     for (final leg in trainJourney) {
