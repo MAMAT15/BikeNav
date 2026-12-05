@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api_client.dart';
+
 // One recorded GPS fix. Time and accuracy are optional so paths saved before
 // they were recorded still load.
 class TrackPoint {
@@ -77,6 +79,8 @@ class CommunityPath {
   bool get isPending =>
       status.toLowerCase() == PathService.statusPending.toLowerCase();
 
+  bool get isLocalOnly => extra['localOnly'] == true;
+
   String get label => '$startName to $endName';
 
   List<LatLng> get polyline => points.map((p) => p.point).toList();
@@ -87,7 +91,15 @@ class CommunityPath {
   bool isConfirmedBy(String email) =>
       confirmations.any((user) => user.toLowerCase() == email.toLowerCase());
 
-  CommunityPath copyWith({String? status, List<String>? confirmations}) {
+  bool hasReviewedBy(String email) =>
+      isConfirmedBy(email) ||
+      (extra['myVerdict'] != null && extra['viewerEmail'] == email);
+
+  CommunityPath copyWith({
+    String? status,
+    List<String>? confirmations,
+    Map<String, dynamic>? extra,
+  }) {
     return CommunityPath(
       id: id,
       submitter: submitter,
@@ -102,7 +114,7 @@ class CommunityPath {
       bikeType: bikeType,
       oneWay: oneWay,
       confirmations: confirmations ?? this.confirmations,
-      extra: extra,
+      extra: extra ?? this.extra,
     );
   }
 
@@ -176,6 +188,78 @@ class CommunityPath {
       extra: map,
     );
   }
+
+  static CommunityPath? fromApiMap(Object? value, {required String userEmail}) {
+    if (value is! Map) return null;
+    final map = Map<String, dynamic>.from(value);
+    final rawPath = map['path'];
+    if (rawPath is! Map || rawPath['type'] != 'LineString') return null;
+    final coordinates = rawPath['coordinates'];
+    if (coordinates is! List) return null;
+    final points = <TrackPoint>[];
+    for (final coordinate in coordinates) {
+      if (coordinate is! List ||
+          coordinate.length < 2 ||
+          coordinate[0] is! num ||
+          coordinate[1] is! num) {
+        return null;
+      }
+      final longitude = (coordinate[0] as num).toDouble();
+      final latitude = (coordinate[1] as num).toDouble();
+      if (!latitude.isFinite ||
+          !longitude.isFinite ||
+          latitude < -90 ||
+          latitude > 90 ||
+          longitude < -180 ||
+          longitude > 180) {
+        return null;
+      }
+      points.add(TrackPoint(point: LatLng(latitude, longitude)));
+    }
+    if (points.length < 2) return null;
+
+    final rawId = map['id'];
+    if (rawId == null) return null;
+    final confirmations = map['confirmations'] is num
+        ? (map['confirmations'] as num).toInt().clamp(0, 100000)
+        : 0;
+    final mine = map['submittedByMe'] == true;
+    final myVerdict = map['myVerdict'];
+    final confirmationUsers = <String>[
+      if (myVerdict == 'confirm') userEmail,
+      for (
+        var index = myVerdict == 'confirm' ? 1 : 0;
+        index < confirmations;
+        index++
+      )
+        'reviewer-$index',
+    ];
+    return CommunityPath(
+      id: rawId.toString(),
+      submitter: mine ? userEmail : '',
+      startName: map['startName']?.toString() ?? 'Start',
+      endName: map['endName']?.toString() ?? 'End',
+      description: map['description']?.toString() ?? '',
+      status: map['status']?.toString() ?? PathService.statusPending,
+      date: map['createdAt']?.toString() ?? '',
+      points: points,
+      lengthMeters: map['lengthMeters'] is num
+          ? (map['lengthMeters'] as num).toDouble()
+          : PathService.trackLength(
+              points.map((point) => point.point).toList(),
+            ),
+      durationSeconds: map['durationSeconds'] is num
+          ? (map['durationSeconds'] as num).toDouble()
+          : 0,
+      bikeType: map['bikeType']?.toString() ?? '',
+      oneWay: map['oneWay'] == true,
+      confirmations: confirmationUsers,
+      extra: {
+        if (myVerdict is String) 'myVerdict': myVerdict,
+        if (myVerdict is String) 'viewerEmail': userEmail,
+      },
+    );
+  }
 }
 
 // A verified path lined up for one trip, in the direction it would be ridden.
@@ -200,9 +284,9 @@ class PathCandidate {
       : '${path.startName} to ${path.endName}';
 }
 
-// Reads and writes community paths. Screens only call these methods, so the
-// storage behind them can move to a shared backend later.
+// Stores community paths in Supabase through the authenticated BikeNav API.
 class PathService {
+  // Kept only to display and route with paths saved by older app versions.
   static const String _pathsKey = 'bike_nav_paths';
 
   static const String statusPending = 'Pending';
@@ -220,13 +304,17 @@ class PathService {
   // The recording must finish within this distance of the chosen destination.
   static const double maxEndGapMeters = 100;
 
+  // GPS tracks can drift a little from Valhalla's route geometry.
+  static const double valhallaMatchToleranceMeters = 35;
+  static const double minExtraSegmentMeters = 100;
+
   // About 18 km/h, used when a path has no recorded ride duration.
   static const double fallbackMetersPerSecond = 5;
 
   // Skip a path if going via it is this much longer than the normal route.
   static const double maxDetourFactor = 1.3;
 
-  static Future<List<dynamic>> _loadSaved() async {
+  static Future<List<dynamic>> _loadLegacySaved() async {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getString(_pathsKey);
     if (data == null) return [];
@@ -234,60 +322,254 @@ class PathService {
     return saved is List ? List<dynamic>.from(saved) : [];
   }
 
-  static Future<void> _save(List<dynamic> paths) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = await prefs.setString(_pathsKey, jsonEncode(paths));
-    if (!saved) throw StateError('Could not save path data.');
-  }
-
-  static Future<List<CommunityPath>> loadPaths() async {
-    final saved = await _loadSaved();
-    final paths = <CommunityPath>[];
-    for (final item in saved) {
-      final path = CommunityPath.tryParse(item);
-      if (path != null) paths.add(path);
+  static Future<List<CommunityPath>> loadPaths({String userEmail = ''}) async {
+    final response = await ApiClient.getJson('/navigation/routes');
+    final routes = response['routes'];
+    if (routes is! List) {
+      throw const FormatException('The server returned an invalid route list.');
     }
-    return paths;
+    final pathsById = <String, CommunityPath>{};
+    for (final item in routes) {
+      final path = CommunityPath.fromApiMap(item, userEmail: userEmail);
+      if (path != null) pathsById[path.id] = path;
+    }
+
+    // Keep older device-only paths available without treating them as cloud
+    // records. New paths are written only through the backend.
+    final legacySaved = await _loadLegacySaved();
+    for (final item in legacySaved) {
+      final path = CommunityPath.tryParse(item);
+      if (path != null) {
+        pathsById.putIfAbsent(
+          path.id,
+          () => path.copyWith(extra: {...path.extra, 'localOnly': true}),
+        );
+      }
+    }
+    return pathsById.values.toList();
   }
 
-  static Future<List<CommunityPath>> loadVerifiedPaths() async {
-    final paths = await loadPaths();
+  static Future<List<CommunityPath>> loadVerifiedPaths({
+    String userEmail = '',
+  }) async {
+    final paths = await loadPaths(userEmail: userEmail);
     return paths.where((path) => path.isVerified).toList();
   }
 
-  static Future<void> savePath(CommunityPath path) async {
-    final saved = await _loadSaved();
-    saved.add(path.toMap());
-    await _save(saved);
+  static Future<void> savePaths(List<CommunityPath> paths) async {
+    if (paths.isEmpty) return;
+    final response = await ApiClient.sendJson(
+      'POST',
+      '/navigation/routes/batch',
+      {'routes': paths.map(_apiPayload).toList()},
+    );
+    final savedRoutes = response['routes'];
+    if (savedRoutes is! List || savedRoutes.length != paths.length) {
+      throw const FormatException(
+        'The server did not save all submitted paths.',
+      );
+    }
+  }
+
+  static Map<String, dynamic> _apiPayload(CommunityPath path) {
+    final points = path.points;
+    if (points.length < 2) {
+      throw ArgumentError.value(path.id, 'path', 'A route needs two points.');
+    }
+    final sampledPoints = _limitApiPoints(points);
+    final coordinates = sampledPoints.map((point) {
+      return [point.point.longitude, point.point.latitude];
+    }).toList();
+    return {
+      'startName': path.startName,
+      'endName': path.endName,
+      'start': {
+        'lat': points.first.point.latitude,
+        'lon': points.first.point.longitude,
+      },
+      'end': {
+        'lat': points.last.point.latitude,
+        'lon': points.last.point.longitude,
+      },
+      'description': path.description,
+      'durationSeconds': path.durationSeconds.clamp(0, 86400),
+      'bikeType': path.bikeType,
+      'oneWay': path.oneWay,
+      'path': {'type': 'LineString', 'coordinates': coordinates},
+    };
+  }
+
+  static const int _maxApiPoints = 5000;
+
+  static List<TrackPoint> _limitApiPoints(List<TrackPoint> points) {
+    if (points.length <= _maxApiPoints) return points;
+    return List<TrackPoint>.generate(_maxApiPoints, (index) {
+      final sourceIndex = (index * (points.length - 1) / (_maxApiPoints - 1))
+          .round();
+      return points[sourceIndex];
+    });
+  }
+
+  // Returns contiguous portions of a recorded track that do not follow the
+  // Valhalla bicycle route. A complete unmatched track is already stored as
+  // its parent submission, so it is not returned as a duplicate segment.
+  static List<List<TrackPoint>> extraSegmentsComparedTo({
+    required List<TrackPoint> submittedPoints,
+    required List<LatLng> valhallaPoints,
+  }) {
+    if (submittedPoints.length < 2 || valhallaPoints.length < 2) return [];
+
+    return _extractSegments(
+      submittedPoints,
+      (point) =>
+          _distanceToPolyline(point, valhallaPoints) >
+          valhallaMatchToleranceMeters,
+      skipCompleteTrack: true,
+    );
+  }
+
+  // Removes sections already represented by a saved community path. Pending
+  // paths count as existing to avoid duplicate submissions; rejected paths do
+  // not.
+  static List<List<TrackPoint>> uncoveredCommunitySegments({
+    required List<List<TrackPoint>> extraSegments,
+    required List<CommunityPath> existingPaths,
+  }) {
+    final existingPolylines = existingPaths
+        .where(
+          (path) =>
+              path.status.toLowerCase() != 'rejected' && path.points.length > 1,
+        )
+        .map((path) => path.polyline)
+        .toList();
+    final uncovered = <List<TrackPoint>>[];
+    for (final segment in extraSegments) {
+      if (existingPolylines.isEmpty) {
+        uncovered.addAll(_extractSegments(segment, (_) => true));
+        continue;
+      }
+      uncovered.addAll(
+        _extractSegments(
+          segment,
+          (point) => !existingPolylines.any(
+            (line) =>
+                _distanceToPolyline(point, line) <=
+                valhallaMatchToleranceMeters,
+          ),
+        ),
+      );
+    }
+    return uncovered;
+  }
+
+  static List<List<TrackPoint>> _extractSegments(
+    List<TrackPoint> points,
+    bool Function(LatLng) isExtra, {
+    bool skipCompleteTrack = false,
+  }) {
+    if (points.length < 2) return [];
+    final extraPoints = points.map((point) => isExtra(point.point)).toList();
+    final segments = <List<TrackPoint>>[];
+    var segmentStart = -1;
+
+    void addSegment(int start, int end) {
+      final firstPointIndex = start > 0 ? start - 1 : start;
+      final lastPointIndex = end < points.length - 1 ? end + 1 : end;
+      final segment = points.sublist(firstPointIndex, lastPointIndex + 1);
+      final length = trackLength(segment.map((point) => point.point).toList());
+      if (length >= minExtraSegmentMeters &&
+          !(skipCompleteTrack &&
+              firstPointIndex == 0 &&
+              lastPointIndex == points.length - 1)) {
+        segments.add(segment);
+      }
+    }
+
+    for (var index = 0; index <= extraPoints.length; index++) {
+      final isExtraPoint = index < extraPoints.length && extraPoints[index];
+      if (isExtraPoint && segmentStart == -1) {
+        segmentStart = index;
+      } else if (!isExtraPoint && segmentStart != -1) {
+        addSegment(segmentStart, index - 1);
+        segmentStart = -1;
+      }
+    }
+    return segments;
+  }
+
+  static double _distanceToPolyline(LatLng point, List<LatLng> line) {
+    const earthRadius = 6371000.0;
+    const toRadians = math.pi / 180;
+    final latitudeScale = math.cos(point.latitude * toRadians);
+    var closestSquared = double.infinity;
+
+    for (var index = 1; index < line.length; index++) {
+      final previous = line[index - 1];
+      final next = line[index];
+      final ax =
+          (previous.longitude - point.longitude) *
+          toRadians *
+          earthRadius *
+          latitudeScale;
+      final ay = (previous.latitude - point.latitude) * toRadians * earthRadius;
+      final bx =
+          (next.longitude - point.longitude) *
+          toRadians *
+          earthRadius *
+          latitudeScale;
+      final by = (next.latitude - point.latitude) * toRadians * earthRadius;
+      final dx = bx - ax;
+      final dy = by - ay;
+      final lengthSquared = dx * dx + dy * dy;
+      final fraction = lengthSquared == 0
+          ? 0.0
+          : (-(ax * dx + ay * dy) / lengthSquared).clamp(0.0, 1.0);
+      final offsetX = ax + fraction * dx;
+      final offsetY = ay + fraction * dy;
+      final distanceSquared = offsetX * offsetX + offsetY * offsetY;
+      if (distanceSquared < closestSquared) closestSquared = distanceSquared;
+    }
+    return math.sqrt(closestSquared);
   }
 
   // Records that a rider rode this path. Each rider counts once and the
   // submitter cannot confirm their own path. The path becomes verified once
   // it has enough confirmations. Returns the path as it is after the call.
   static Future<CommunityPath?> confirmPath(String id, String userEmail) async {
-    final saved = await _loadSaved();
-    for (var index = 0; index < saved.length; index++) {
-      final path = CommunityPath.tryParse(saved[index]);
-      if (path == null || path.id != id) continue;
-
-      if (userEmail.trim().isEmpty ||
-          path.isSubmittedBy(userEmail) ||
-          path.isConfirmedBy(userEmail)) {
-        return path;
+    if (userEmail.trim().isEmpty) return null;
+    final existing = await loadPaths(userEmail: userEmail);
+    CommunityPath? path;
+    for (final savedPath in existing) {
+      if (savedPath.id == id) {
+        path = savedPath;
+        break;
       }
-
-      final confirmations = [...path.confirmations, userEmail];
-      final updated = path.copyWith(
-        confirmations: confirmations,
-        status: path.isPending && confirmations.length >= confirmationsToVerify
-            ? statusVerified
-            : path.status,
-      );
-      saved[index] = updated.toMap();
-      await _save(saved);
-      return updated;
     }
-    return null;
+    if (path == null) return null;
+    if (path.isLocalOnly ||
+        path.isSubmittedBy(userEmail) ||
+        path.hasReviewedBy(userEmail)) {
+      return path;
+    }
+
+    final review = await ApiClient.sendJson(
+      'POST',
+      '/navigation/routes/$id/review',
+      {'verdict': 'confirm'},
+    );
+    final status = review['status'];
+    final count = review['confirmations'];
+    if (status is! String || count is! num) {
+      throw const FormatException('The server returned an invalid review.');
+    }
+    final confirmations = [...path.confirmations, userEmail];
+    while (confirmations.length < count.toInt()) {
+      confirmations.add('reviewer-${confirmations.length}');
+    }
+    if (confirmations.length > count.toInt()) {
+      confirmations.removeRange(count.toInt(), confirmations.length);
+    }
+    return path.copyWith(status: status, confirmations: confirmations);
   }
 
   static String newId() {

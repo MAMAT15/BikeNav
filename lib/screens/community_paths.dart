@@ -32,7 +32,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
   Future<void> loadPaths() async {
     try {
-      final loaded = await PathService.loadPaths();
+      final loaded = await PathService.loadPaths(userEmail: widget.userEmail);
 
       if (!mounted) return;
 
@@ -68,10 +68,12 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
     setState(() => confirmingId = path.id);
 
     CommunityPath? updated;
+    Object? confirmError;
 
     try {
       updated = await PathService.confirmPath(path.id, widget.userEmail);
-    } catch (_) {
+    } catch (error) {
+      confirmError = error;
       updated = null;
     }
 
@@ -81,7 +83,13 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     if (updated == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not confirm this path.')),
+        SnackBar(
+          content: Text(
+            confirmError == null
+                ? 'Could not confirm this path.'
+                : 'Could not confirm this path: $confirmError',
+          ),
+        ),
       );
       return;
     }
@@ -128,6 +136,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     final distance = distanceTo(path);
     final alreadyConfirmed = path.isConfirmedBy(widget.userEmail);
+    final alreadyReviewed = path.hasReviewedBy(widget.userEmail);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -184,7 +193,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: alreadyConfirmed || confirmingId != null
+                onPressed: alreadyReviewed || confirmingId != null
                     ? null
                     : () => confirmPath(path),
                 style: ElevatedButton.styleFrom(
@@ -196,9 +205,15 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
                   ),
                 ),
                 icon: Icon(
-                  alreadyConfirmed ? Icons.check : Icons.directions_bike,
+                  alreadyReviewed ? Icons.check : Icons.directions_bike,
                 ),
-                label: Text(alreadyConfirmed ? 'Confirmed' : 'I rode this'),
+                label: Text(
+                  alreadyConfirmed
+                      ? 'Confirmed'
+                      : alreadyReviewed
+                      ? 'Reviewed'
+                      : 'I rode this',
+                ),
               ),
             ),
           ],
@@ -214,7 +229,9 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
         .toList();
 
     final toReview = paths.where((path) {
-      if (!path.isPending || path.isSubmittedBy(widget.userEmail)) {
+      if (!path.isPending ||
+          path.isLocalOnly ||
+          path.isSubmittedBy(widget.userEmail)) {
         return false;
       }
       final distance = distanceTo(path);
@@ -251,8 +268,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
                           ? 'No pending paths from other riders.'
                           : 'No pending paths from other riders nearby.',
                     ),
-                  for (final path in toReview)
-                    pathCard(path, canConfirm: true),
+                  for (final path in toReview) pathCard(path, canConfirm: true),
 
                   sectionTitle('Your submissions'),
                   if (mine.isEmpty)

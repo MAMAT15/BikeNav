@@ -770,7 +770,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _loadCommunityPaths() async {
     try {
-      final paths = await PathService.loadPaths();
+      final paths = await PathService.loadPaths(userEmail: widget.userEmail);
       if (!mounted) return;
       setState(() => _communityPaths = paths);
     } catch (_) {

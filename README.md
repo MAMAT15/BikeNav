@@ -52,7 +52,11 @@ Riders can record routes and submit them as community paths. Each path includes:
 - bike type metadata
 - confirmation counts from other users
 
+<<<<<<< Updated upstream
 A path is only considered verified after enough riders confirm it, and verified community paths can be used as route shortcuts when they improve the trip.
+=======
+Community paths and reviews are stored in the Supabase database through the authenticated BikeNav backend. Submissions are compared with a Valhalla bicycle route between the recorded endpoints, then checked against saved non-rejected community paths before any uncovered sections are submitted. New paths are stored as pending and become eligible for future navigation only after community verification. Older paths saved by previous app versions remain available on their original device but are not automatically migrated to Supabase. A Valhalla route comparison identifies differences from that generated route, not whether a road is absent from Valhalla's underlying map.
+>>>>>>> Stashed changes
 
 ### Route optimization
 
@@ -67,6 +71,35 @@ BikeNav can compare a standard bike route against verified community paths and p
 - OpenStreetMap-based search and route APIs
 - Local persistence using SharedPreferences
 
+<<<<<<< Updated upstream
+=======
+## Project Structure
+
+```text
+lib/
+  auth_gateway.dart          # Handles Supabase sign-in and sign-up
+  config.dart                # Supabase project configuration
+  main.dart                  # App entry point, map, and main navigation
+  screens/
+    add_path.dart            # Records and submits community paths
+    community_paths.dart     # Displays and confirms community paths
+    route_preferences.dart   # Bike and route preference settings
+  services/
+    mta_subway_service.dart  # Loads and processes MTA schedule data
+    path_service.dart        # Loads and saves Supabase community paths
+
+test/
+  community_paths_test.dart          # Tests community path features
+  fake_auth_gateway.dart             # Fake authentication service for testing
+  mta_subway_service_test.dart        # Tests MTA schedule functionality
+  route_preferences_test.dart        # Tests route preference settings
+  train_station_selection_test.dart  # Tests train station selection
+  widget_test.dart                   # Flutter widget tests
+
+supabase/
+  migrations/                # Database migration files
+```
+>>>>>>> Stashed changes
 
 ## Prerequisites
 
@@ -129,7 +162,22 @@ build/app/outputs/flutter-apk/app-release.apk
 ```
 ## For Users Usage
 
+<<<<<<< Updated upstream
 Go to Releases and download the latest version on your android phone as an APK file. Keep an eye out for new releases as it will include more features and optimizations.
+=======
+## Current Project Notes
+
+- Supabase is used for account authentication.
+- Bike profiles are currently stored locally using SharedPreferences.
+- Community paths and reviews use the authenticated BikeNav backend and Supabase PostGIS database. Paths saved by older app versions remain device-local and are not automatically migrated.
+- The MTA timetable uses published schedule data, not real-time train arrivals or service alerts.
+- Place search uses Photon, and bicycle routes are requested from Valhalla.
+- The map uses OpenStreetMap-based map tiles. Follow the tile provider's usage policy when deploying the app to more users.
+
+## Releases
+
+Android users can install a published APK from the repository's Releases page when a release is available.
+>>>>>>> Stashed changes
 
 ## License
 
