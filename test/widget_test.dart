@@ -12,34 +12,85 @@ import 'package:bike_nav/main.dart';
 
 import 'fake_auth_gateway.dart';
 
-/// A backend that answers GET /account/me with [bikeProfile] and records
-/// what PUT /account/bike-profile receives.
+/// A fake backend that supports the bike profile API.
 class FakeBackend {
-  Map<String, dynamic>? bikeProfile;
+  List<Map<String, dynamic>> bikeProfiles;
   Map<String, dynamic>? savedProfile;
   String? authHeader;
 
-  FakeBackend({this.bikeProfile});
+  FakeBackend({Map<String, dynamic>? bikeProfile})
+    : bikeProfiles = bikeProfile == null
+          ? []
+          : [
+              {
+                'id': 1,
+                ...bikeProfile,
+                'isActive': true,
+              },
+            ];
 
   MockClient get client => MockClient((request) async {
     authHeader = request.headers['Authorization'];
+
     if (request.method == 'GET' && request.url.path == '/account/me') {
+      final activeBikes = bikeProfiles
+          .where((bike) => bike['isActive'] == true)
+          .toList();
+
       return http.Response(
         jsonEncode({
           'email': 'rider@example.com',
           'fullName': 'Test Rider',
           'role': 'user',
-          'bikeProfile': bikeProfile,
+          'bikeProfiles': bikeProfiles,
+          'bikeProfile': activeBikes.isEmpty ? null : activeBikes.first,
         }),
         200,
       );
     }
-    if (request.method == 'PUT' &&
-        request.url.path == '/account/bike-profile') {
-      savedProfile = jsonDecode(request.body) as Map<String, dynamic>;
-      bikeProfile = savedProfile;
-      return http.Response(jsonEncode({'bikeProfile': savedProfile}), 200);
+
+    if (request.method == 'POST' &&
+        request.url.path == '/account/bike-profiles') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      savedProfile = body;
+
+      final newBike = {
+        'id': 1,
+        ...body,
+        'isActive': bikeProfiles.isEmpty,
+      };
+
+      bikeProfiles.add(newBike);
+
+      return http.Response(jsonEncode(newBike), 201);
     }
+
+    final updateMatch = RegExp(
+      r'^/account/bike-profiles/(\d+)$',
+    ).firstMatch(request.url.path);
+
+    if (request.method == 'PUT' && updateMatch != null) {
+      final id = int.parse(updateMatch.group(1)!);
+      final index = bikeProfiles.indexWhere((bike) => bike['id'] == id);
+
+      if (index == -1) {
+        return http.Response(
+          jsonEncode({'error': 'Bike profile not found.'}),
+          404,
+        );
+      }
+
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      savedProfile = body;
+
+      bikeProfiles[index] = {
+        ...bikeProfiles[index],
+        ...body,
+      };
+
+      return http.Response(jsonEncode(bikeProfiles[index]), 200);
+    }
+
     return http.Response(jsonEncode({'error': 'Not found'}), 404);
   });
 }
@@ -48,6 +99,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     authGateway = FakeAuthGateway();
+
     // No test reaches the real backend.
     ApiClient.httpClient = MockClient(
       (_) async => http.Response(jsonEncode({'error': 'Not found'}), 404),
@@ -78,6 +130,7 @@ void main() {
       currentEmail: 'rider@example.com',
       fullName: 'Test Rider',
     );
+
     final backend = FakeBackend(
       bikeProfile: {
         'name': 'City bike',
@@ -86,6 +139,7 @@ void main() {
         'electricClass': null,
       },
     );
+
     ApiClient.httpClient = backend.client;
     tester.view.physicalSize = const Size(780, 1200);
     tester.view.devicePixelRatio = 2;
@@ -104,8 +158,16 @@ void main() {
     expect(find.byType(BikeProfileScreen), findsOneWidget);
     expect(find.text('City / commuter'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextFormField), 'Updated city bike');
-    await tester.tap(find.text('Save bike profile'));
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit bike'), findsOneWidget);
+
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'Updated city bike',
+    );
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(backend.savedProfile, {
@@ -114,13 +176,16 @@ void main() {
       'isElectric': false,
       'electricClass': null,
     });
+
     expect(backend.authHeader, 'Bearer test-token');
+    expect(find.text('Updated city bike'), findsOneWidget);
   });
 
   testWidgets('shows the backend error when the bike profile cannot load', (
     tester,
   ) async {
     authGateway = FakeAuthGateway(currentEmail: 'rider@example.com');
+
     ApiClient.httpClient = MockClient(
       (_) async => http.Response(
         jsonEncode({'error': 'Something went wrong. Try again.'}),
@@ -169,6 +234,7 @@ void main() {
       currentEmail: 'rider@example.com',
       fullName: 'Test Rider',
     );
+
     ApiClient.httpClient = FakeBackend(
       bikeProfile: {
         'name': 'Commuter',
@@ -177,6 +243,7 @@ void main() {
         'electricClass': null,
       },
     ).client;
+
     tester.view.physicalSize = const Size(780, 1200);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
@@ -197,6 +264,7 @@ void main() {
     const note =
         'Shortest ignores busy-road and hill preferences, and may not avoid '
         'ferries.';
+
     expect(find.text(note), findsNothing);
     await tester.ensureVisible(find.text('Shortest'));
     await tester.tap(find.text('Shortest'));

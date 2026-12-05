@@ -227,4 +227,26 @@ void main() {
       expect(parseRouteId('7'), 7);
     });
   });
+
+  group('bike profile id', () {
+    test('accepts a valid bike profile id', () {
+      expect(parseBikeProfileId('1'), 1);
+      expect(parseBikeProfileId('25'), 25);
+    });
+
+    test('rejects invalid bike profile ids', () {
+      for (final id in ['abc', '0', '-1']) {
+        expect(
+          () => parseBikeProfileId(id),
+          throwsA(
+            isA<ApiError>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              404,
+            ),
+          ),
+        );
+      }
+    });
+  });
 }

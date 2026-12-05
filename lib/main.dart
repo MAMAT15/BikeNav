@@ -80,16 +80,20 @@ class _AppStartGateState extends State<AppStartGate> {
 }
 
 class BikeProfile {
+  final int? id;
   final String name;
   final String type;
   final bool isElectric;
   final int? electricClass;
+  final bool isActive;
 
   const BikeProfile({
+    this.id,
     required this.name,
     required this.type,
     required this.isElectric,
     this.electricClass,
+    this.isActive = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -101,10 +105,12 @@ class BikeProfile {
 
   factory BikeProfile.fromMap(Map<String, dynamic> map) {
     return BikeProfile(
+      id: (map['id'] as num?)?.toInt(),
       name: map['name'] as String? ?? '',
       type: map['type'] as String? ?? '',
       isElectric: map['isElectric'] as bool? ?? false,
-      electricClass: map['electricClass'] as int?,
+      electricClass: (map['electricClass'] as num?)?.toInt(),
+      isActive: map['isActive'] as bool? ?? false,
     );
   }
 }
@@ -113,11 +119,13 @@ class Account {
   final String fullName;
   final String email;
   final BikeProfile? bikeProfile;
+  final List<BikeProfile> bikeProfiles;
 
   const Account({
     required this.fullName,
     required this.email,
     this.bikeProfile,
+    this.bikeProfiles = const [],
   });
 }
 
@@ -133,33 +141,86 @@ class AuthService {
 
   static Future<void> signOut() => authGateway.signOut();
 
-  // Gets the signed-in rider and their bike profile from the backend.
-  // The backend creates the rider's profile row on the first call.
+  // Gets the signed-in rider and all their bike profiles from the backend.
   static Future<Account?> findAccount(String email) async {
     final signedIn = authGateway.currentEmail;
     if (signedIn == null || signedIn.toLowerCase() != email.toLowerCase()) {
       return null;
     }
+
     final me = await ApiClient.getJson('/account/me');
+
+    final profilesData = me['bikeProfiles'];
+    final bikeProfiles = profilesData is List
+        ? profilesData
+              .whereType<Map>()
+              .map(
+                (profile) =>
+                    BikeProfile.fromMap(Map<String, dynamic>.from(profile)),
+              )
+              .toList()
+        : <BikeProfile>[];
+
     final bike = me['bikeProfile'];
+    BikeProfile? activeBike;
+
+    if (bike is Map) {
+      activeBike = BikeProfile.fromMap(Map<String, dynamic>.from(bike));
+    } else {
+      for (final profile in bikeProfiles) {
+        if (profile.isActive) {
+          activeBike = profile;
+          break;
+        }
+      }
+    }
+
     return Account(
       fullName: me['fullName'] as String? ?? authGateway.fullName ?? '',
       email: signedIn,
-      bikeProfile: bike is Map
-          ? BikeProfile.fromMap(Map<String, dynamic>.from(bike))
-          : null,
+      bikeProfile: activeBike,
+      bikeProfiles: bikeProfiles,
     );
   }
 
-  // Saves the signed-in rider's bike profile on the backend.
-  static Future<void> saveBikeProfile(
-    String email,
-    BikeProfile bikeProfile,
-  ) async {
+  // Adds a new bike profile.
+  static Future<void> addBikeProfile(BikeProfile bikeProfile) async {
+    await ApiClient.sendJson(
+      'POST',
+      '/account/bike-profiles',
+      bikeProfile.toMap(),
+    );
+  }
+
+  // Updates an existing bike profile.
+  static Future<void> updateBikeProfile(BikeProfile bikeProfile) async {
+    final id = bikeProfile.id;
+    if (id == null) {
+      throw ArgumentError('Bike profile ID is required.');
+    }
+
     await ApiClient.sendJson(
       'PUT',
-      '/account/bike-profile',
+      '/account/bike-profiles/$id',
       bikeProfile.toMap(),
+    );
+  }
+
+  // Deletes a bike profile.
+  static Future<void> deleteBikeProfile(int bikeProfileId) async {
+    await ApiClient.sendJson(
+      'DELETE',
+      '/account/bike-profiles/$bikeProfileId',
+      {},
+    );
+  }
+
+  // Sets a bike profile as the active bike.
+  static Future<void> setActiveBikeProfile(int bikeProfileId) async {
+    await ApiClient.sendJson(
+      'PUT',
+      '/account/bike-profiles/$bikeProfileId/active',
+      {},
     );
   }
 }
@@ -205,7 +266,265 @@ class _BikeProfileForm extends StatefulWidget {
 }
 
 class _BikeProfileFormState extends State<_BikeProfileForm> {
-  static const List<String> _urbanBikeTypes = [
+  List<BikeProfile> _bikeProfiles = [];
+  bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bikeProfiles = List.from(widget.account.bikeProfiles);
+
+    // Support accounts that only have the old single-bike field.
+    if (_bikeProfiles.isEmpty && widget.account.bikeProfile != null) {
+      _bikeProfiles.add(widget.account.bikeProfile!);
+    }
+  }
+
+  Future<void> _reloadProfiles() async {
+    final account = await AuthService.findAccount(widget.account.email);
+    if (!mounted || account == null) return;
+
+    setState(() {
+      _bikeProfiles = account.bikeProfiles;
+    });
+  }
+
+  Future<void> _editBikeProfile({BikeProfile? profile}) async {
+    if (profile == null && _bikeProfiles.length >= 5) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can save up to 5 bikes.')),
+      );
+      return;
+    }
+
+    final result = await showDialog<BikeProfile>(
+      context: context,
+      builder: (context) => _BikeProfileEditDialog(profile: profile),
+    );
+
+    if (result == null) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      if (profile == null) {
+        await AuthService.addBikeProfile(result);
+      } else {
+        await AuthService.updateBikeProfile(result);
+      }
+
+      await _reloadProfiles();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            profile == null ? 'Bike profile added.' : 'Bike profile updated.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save bike profile: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _deleteBikeProfile(BikeProfile profile) async {
+    final id = profile.id;
+    if (id == null) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete bike?'),
+        content: Text('Delete "${profile.name}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      await AuthService.deleteBikeProfile(id);
+      await _reloadProfiles();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Bike profile deleted.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete bike profile: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _setActiveBike(BikeProfile profile) async {
+    final id = profile.id;
+    if (id == null || profile.isActive) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      await AuthService.setActiveBikeProfile(id);
+      await _reloadProfiles();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${profile.name} is now your active bike.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not change active bike: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              'My Bikes (${_bikeProfiles.length}/5)',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            const Text('Choose which bike you currently use.'),
+            const SizedBox(height: 16),
+
+            if (_bikeProfiles.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text('You have not added a bike yet.'),
+              ),
+
+            ..._bikeProfiles.map((profile) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.pedal_bike, size: 30),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  profile.name,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                Text(
+                                  '${profile.type}'
+                                  '${profile.isElectric ? ' - E-bike Class ${profile.electricClass}' : ''}',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (profile.isActive)
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: Chip(label: Text('Active')),
+                        ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          if (!profile.isActive)
+                            TextButton.icon(
+                              onPressed: _isLoading
+                                  ? null
+                                  : () => _setActiveBike(profile),
+                              icon: const Icon(Icons.check_circle_outline),
+                              label: const Text('Use this bike'),
+                            ),
+                          TextButton.icon(
+                            onPressed: _isLoading
+                                ? null
+                                : () => _editBikeProfile(profile: profile),
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Edit'),
+                          ),
+                          TextButton.icon(
+                            onPressed: _isLoading
+                                ? null
+                                : () => _deleteBikeProfile(profile),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Delete'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _isLoading || _bikeProfiles.length >= 5
+                  ? null
+                  : () => _editBikeProfile(),
+              icon: const Icon(Icons.add),
+              label: const Text('Add bike'),
+            ),
+          ],
+        ),
+
+        if (_isLoading)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x33000000),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _BikeProfileEditDialog extends StatefulWidget {
+  final BikeProfile? profile;
+
+  const _BikeProfileEditDialog({this.profile});
+
+  @override
+  State<_BikeProfileEditDialog> createState() => _BikeProfileEditDialogState();
+}
+
+class _BikeProfileEditDialogState extends State<_BikeProfileEditDialog> {
+  static const List<String> _bikeTypes = [
     'City / commuter',
     'Folding',
     'Cargo / utility',
@@ -216,15 +535,15 @@ class _BikeProfileFormState extends State<_BikeProfileForm> {
 
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
-  late String? _selectedType;
-  late bool _isElectric;
-  late int? _electricClass;
-  bool _isSaving = false;
+  String? _selectedType;
+  bool _isElectric = false;
+  int? _electricClass;
 
   @override
   void initState() {
     super.initState();
-    final profile = widget.account.bikeProfile;
+
+    final profile = widget.profile;
     _nameController = TextEditingController(text: profile?.name ?? '');
     _selectedType = profile?.type;
     _isElectric = profile?.isElectric ?? false;
@@ -237,126 +556,105 @@ class _BikeProfileFormState extends State<_BikeProfileForm> {
     super.dispose();
   }
 
-  // Validates the form, saves the bike profile, and shows the result.
-  Future<void> _saveProfile() async {
+  void _save() {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isSaving = true);
-    try {
-      await AuthService.saveBikeProfile(
-        widget.account.email,
-        BikeProfile(
-          name: _nameController.text.trim(),
-          type: _selectedType!,
-          isElectric: _isElectric,
-          electricClass: _isElectric ? _electricClass : null,
-        ),
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Bike profile saved.')));
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save bike profile: $error')),
-      );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
+    Navigator.pop(
+      context,
+      BikeProfile(
+        id: widget.profile?.id,
+        name: _nameController.text.trim(),
+        type: _selectedType!,
+        isElectric: _isElectric,
+        electricClass: _isElectric ? _electricClass : null,
+        isActive: widget.profile?.isActive ?? false,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Form(
-      key: _formKey,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          TextFormField(
-            controller: _nameController,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Bike name',
-              hintText: 'For example, City bike',
-              prefixIcon: Icon(Icons.pedal_bike),
-              border: OutlineInputBorder(),
-            ),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Enter a bike name.'
-                : null,
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: _selectedType,
-            decoration: const InputDecoration(
-              labelText: 'Bike type',
-              prefixIcon: Icon(Icons.directions_bike),
-              border: OutlineInputBorder(),
-            ),
-            items:
-                [
-                      ..._urbanBikeTypes,
-                      if (_selectedType != null &&
-                          !_urbanBikeTypes.contains(_selectedType))
-                        _selectedType!,
-                    ]
-                    .map(
-                      (type) =>
-                          DropdownMenuItem(value: type, child: Text(type)),
-                    )
-                    .toList(),
-            onChanged: (type) => setState(() => _selectedType = type),
-            validator: (type) => type == null ? 'Choose a bike type.' : null,
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('This is an e-bike'),
-            value: _isElectric,
-            onChanged: (value) {
-              setState(() {
-                _isElectric = value;
-                if (!value) _electricClass = null;
-              });
-            },
-          ),
-          if (_isElectric) ...[
-            const SizedBox(height: 8),
-            DropdownButtonFormField<int>(
-              initialValue: _electricClass,
-              decoration: const InputDecoration(
-                labelText: 'E-bike class',
-                prefixIcon: Icon(Icons.electric_bike),
-                border: OutlineInputBorder(),
+    return AlertDialog(
+      title: Text(widget.profile == null ? 'Add bike' : 'Edit bike'),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nameController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Bike name',
+                  hintText: 'For example, City bike',
+                ),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Enter a bike name.'
+                    : null,
               ),
-              items: [1, 2, 3]
-                  .map(
-                    (bikeClass) => DropdownMenuItem(
-                      value: bikeClass,
-                      child: Text('Class $bikeClass'),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (bikeClass) =>
-                  setState(() => _electricClass = bikeClass),
-              validator: (bikeClass) =>
-                  bikeClass == null ? 'Choose an e-bike class.' : null,
-            ),
-          ],
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: _isSaving ? null : _saveProfile,
-            icon: _isSaving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-            label: Text(_isSaving ? 'Saving...' : 'Save bike profile'),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+		isExpanded: true,
+                initialValue: _selectedType,
+                decoration: const InputDecoration(labelText: 'Bike type'),
+                items:
+                    [
+                          ..._bikeTypes,
+                          if (_selectedType != null &&
+                              !_bikeTypes.contains(_selectedType))
+                            _selectedType!,
+                        ]
+                        .map(
+                          (type) =>
+                              DropdownMenuItem(value: type, child: Text(type)),
+                        )
+                        .toList(),
+                onChanged: (type) => setState(() => _selectedType = type),
+                validator: (type) =>
+                    type == null ? 'Choose a bike type.' : null,
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('This is an e-bike'),
+                value: _isElectric,
+                onChanged: (value) {
+                  setState(() {
+                    _isElectric = value;
+                    if (!value) _electricClass = null;
+                  });
+                },
+              ),
+              if (_isElectric)
+                DropdownButtonFormField<int>(
+		  isExpanded: true,
+                  initialValue: _electricClass,
+                  decoration: const InputDecoration(labelText: 'E-bike class'),
+                  items: [1, 2, 3]
+                      .map(
+                        (bikeClass) => DropdownMenuItem(
+                          value: bikeClass,
+                          child: Text('Class $bikeClass'),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (bikeClass) =>
+                      setState(() => _electricClass = bikeClass),
+                  validator: (bikeClass) =>
+                      bikeClass == null ? 'Choose an e-bike class.' : null,
+                ),
+            ],
           ),
-        ],
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
     );
   }
 }

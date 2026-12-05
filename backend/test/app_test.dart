@@ -70,8 +70,8 @@ void main() {
 
   test('an invalid bike profile is 400 with a readable message', () async {
     final response = await send(
-      'PUT',
-      '/account/bike-profile',
+      'POST',
+      '/account/bike-profiles',
       token: signer.sign(),
       body: {'name': 'Zoom', 'type': 'Road', 'isElectric': true},
     );

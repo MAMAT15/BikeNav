@@ -236,6 +236,15 @@ int parseRouteId(String text) {
   return id;
 }
 
+/// A bike profile id from the URL.
+int parseBikeProfileId(String text) {
+  final id = int.tryParse(text);
+  if (id == null || id <= 0) {
+    throw const ApiError(404, 'Bike profile not found.');
+  }
+  return id;
+}
+
 void _checkLatLon(double lat, double lon) {
   if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) {
     throw const ApiError(
