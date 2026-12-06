@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import '../api_client.dart';
 import '../main.dart' show AuthService;
 import '../services/path_service.dart';
 
@@ -30,6 +31,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
   StreamSubscription<Position>? positionStream;
 
   bool isRecording = false;
+  bool isSubmitting = false;
   bool searchingStart = false;
   bool searchingEnd = false;
 
@@ -329,6 +331,9 @@ class _AddPathScreenState extends State<AddPathScreen> {
       return;
     }
 
+    // The backend can take a while to wake up; don't send the path twice.
+    setState(() => isSubmitting = true);
+
     String bikeType = '';
 
     try {
@@ -350,7 +355,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
     // The selected places are kept as labels.
     final newPath = CommunityPath(
       id: PathService.newId(),
-      submitter: widget.userEmail,
+      submittedByMe: true,
       startName: selectedStart!.name,
       endName: selectedEnd!.name,
       description: description.text,
@@ -362,21 +367,19 @@ class _AddPathScreenState extends State<AddPathScreen> {
       ),
       durationSeconds: durationSeconds < 0 ? 0 : durationSeconds,
       bikeType: bikeType,
-      extra: {
-        'startLatitude': selectedStart!.point.latitude,
-        'startLongitude': selectedStart!.point.longitude,
-        'endLatitude': selectedEnd!.point.latitude,
-        'endLongitude': selectedEnd!.point.longitude,
-      },
+      startPoint: selectedStart!.point,
+      endPoint: selectedEnd!.point,
     );
 
     try {
       await PathService.savePath(newPath);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
 
+      setState(() => isSubmitting = false);
+      final reason = error is ApiException ? error.message : 'Try again.';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save the path. Try again.')),
+        SnackBar(content: Text('Could not save the path. $reason')),
       );
       return;
     }
@@ -664,7 +667,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton(
-                    onPressed: submitPath,
+                    onPressed: isSubmitting ? null : submitPath,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF2878F0),
                       foregroundColor: Colors.white,

@@ -6,31 +6,16 @@ import 'package:google_polyline_algorithm/google_polyline_algorithm.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:bike_nav/api_client.dart';
+import 'package:bike_nav/auth_gateway.dart';
 import 'package:bike_nav/main.dart';
 import 'package:bike_nav/screens/add_path.dart';
 import 'package:bike_nav/services/mta_subway_service.dart';
 import 'package:bike_nav/services/path_service.dart';
 import 'package:bike_nav/screens/route_preferences.dart';
 
-// A path exactly as the first Add Path version saved it.
-const Map<String, dynamic> legacyPath = {
-  'start': 'Park gate',
-  'end': 'River trail',
-  'startLatitude': 40.0,
-  'startLongitude': -74.0,
-  'endLatitude': 40.0,
-  'endLongitude': -73.99,
-  'description': 'Quiet cut-through',
-  'status': 'Pending',
-  'date': '2026-11-01 10:00:00.000000',
-  'points': [
-    {'latitude': 40.0, 'longitude': -74.0},
-    {'latitude': 40.0, 'longitude': -73.995},
-    {'latitude': 40.0, 'longitude': -73.99},
-  ],
-};
+import 'fake_auth_gateway.dart';
 
 CommunityPath shortcut({
   String status = PathService.statusVerified,
@@ -44,7 +29,6 @@ CommunityPath shortcut({
   ];
   return CommunityPath(
     id: id,
-    submitter: 'rider@example.com',
     startName: 'West gate',
     endName: 'East gate',
     points: points,
@@ -118,61 +102,150 @@ void main() {
   const start = LatLng(40.0, -74.0);
   const end = LatLng(40.0, -73.98);
 
-  test('loads a path saved before the new fields existed', () async {
-    SharedPreferences.setMockInitialValues({
-      'bike_nav_paths': jsonEncode([legacyPath]),
-    });
-
-    final paths = await PathService.loadPaths();
-
-    expect(paths, hasLength(1));
-    final path = paths.single;
-    expect(path.id, 'legacy-2026-11-01 10:00:00.000000');
-    expect(path.submitter, '');
-    expect(path.startName, 'Park gate');
-    expect(path.isPending, isTrue);
-    expect(path.points, hasLength(3));
-    expect(path.lengthMeters, closeTo(852, 5));
-    expect(path.durationSeconds, 0);
-    expect(path.confirmations, isEmpty);
+  setUp(() {
+    authGateway = FakeAuthGateway(currentEmail: 'rider@example.com');
+    // No test reaches the real backend. Routing falls back to the normal
+    // route when community paths can't be loaded.
+    ApiClient.httpClient = MockClient(
+      (_) async => http.Response(jsonEncode({'error': 'Not found'}), 404),
+    );
   });
 
-  test('saving keeps existing paths and their original fields', () async {
-    SharedPreferences.setMockInitialValues({
-      'bike_nav_paths': jsonEncode([legacyPath]),
+  group('community paths through the backend', () {
+    test('saving sends the track in GeoJSON order', () async {
+      Map<String, dynamic>? sent;
+      String? authHeader;
+      ApiClient.httpClient = MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/navigation/routes');
+        authHeader = request.headers['Authorization'];
+        sent = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'id': 7, 'status': 'pending'}), 201);
+      });
+
+      await PathService.savePath(shortcut(status: PathService.statusPending));
+
+      final coordinates = sent!['path']['coordinates'] as List;
+      expect(coordinates.first, [-73.998, 40.0]); // [longitude, latitude]
+      expect(sent!['start'], {'lat': 40.0, 'lon': -73.998});
+      expect(sent!['durationSeconds'], 200);
+      expect(sent!['oneWay'], false);
+      expect(authHeader, 'Bearer test-token');
     });
 
-    await PathService.savePath(shortcut(status: PathService.statusPending));
-    await PathService.confirmPath(
-      'legacy-2026-11-01 10:00:00.000000',
-      'a@example.com',
+    test('loading reads routes from the backend', () async {
+      Uri? asked;
+      ApiClient.httpClient = MockClient((request) async {
+        asked = request.url;
+        return http.Response(
+          jsonEncode({
+            'routes': [
+              {
+                'id': 7,
+                'startName': 'West gate',
+                'endName': 'East gate',
+                'start': {'lat': 40.0, 'lon': -73.998},
+                'end': {'lat': 40.0, 'lon': -73.982},
+                'status': 'verified',
+                'description': '',
+                'createdAt': '2026-12-01T10:00:00.000Z',
+                'lengthMeters': 1366,
+                'durationSeconds': 200.0,
+                'bikeType': 'Road',
+                'oneWay': false,
+                'path': {
+                  'type': 'LineString',
+                  'coordinates': [
+                    [-73.998, 40.0],
+                    [-73.982, 40.0],
+                  ],
+                },
+                'submittedByMe': true,
+                'confirmations': 3,
+                'myVerdict': null,
+              },
+              // A route with no usable path is skipped.
+              {'id': 8, 'path': null},
+            ],
+          }),
+          200,
+        );
+      });
+
+      final paths = await PathService.loadPaths(near: const LatLng(40, -74));
+
+      expect(asked?.path, '/navigation/routes');
+      expect(asked?.queryParameters['near'], '40.0,-74.0');
+      final path = paths.single;
+      expect(path.id, '7');
+      expect(path.status, PathService.statusVerified);
+      expect(path.isVerified, isTrue);
+      expect(path.submittedByMe, isTrue);
+      expect(path.confirmations, 3);
+      expect(path.myVerdict, isNull);
+      expect(path.points.first.point, const LatLng(40.0, -73.998));
+      expect(path.lengthMeters, 1366);
+    });
+
+    test('loading verified paths asks the backend for verified only', () async {
+      Uri? asked;
+      ApiClient.httpClient = MockClient((request) async {
+        asked = request.url;
+        return http.Response(jsonEncode({'routes': []}), 200);
+      });
+
+      expect(await PathService.loadVerifiedPaths(), isEmpty);
+      expect(asked?.queryParameters['status'], 'verified');
+    });
+
+    test(
+      'a confirmation that reaches the threshold verifies the path',
+      () async {
+        ApiClient.httpClient = MockClient((request) async {
+          expect(request.url.path, '/navigation/routes/7/review');
+          expect(jsonDecode(request.body), {'verdict': 'confirm'});
+          return http.Response(
+            jsonEncode({
+              'status': 'verified',
+              'confirmations': 3,
+              'rejections': 0,
+            }),
+            200,
+          );
+        });
+
+        final pending = shortcut(status: PathService.statusPending, id: '7');
+        final updated = await PathService.confirmPath(pending);
+
+        expect(updated.isVerified, isTrue);
+        expect(updated.confirmations, 3);
+        expect(updated.myVerdict, 'confirm');
+      },
     );
 
-    final prefs = await SharedPreferences.getInstance();
-    final saved = jsonDecode(prefs.getString('bike_nav_paths')!) as List;
-    expect(saved, hasLength(2));
-    expect(saved[0]['startLatitude'], 40.0);
-    expect(saved[0]['start'], 'Park gate');
-    expect(saved[0]['confirmations'], ['a@example.com']);
-    expect(saved[1]['id'], 'shortcut');
-  });
+    test('a refused vote comes back with the server message', () async {
+      ApiClient.httpClient = MockClient(
+        (_) async => http.Response(
+          jsonEncode({'error': 'You already reviewed this route.'}),
+          409,
+        ),
+      );
 
-  test('a path is verified after three other riders confirm it', () async {
-    SharedPreferences.setMockInitialValues({});
-    await PathService.savePath(shortcut(status: PathService.statusPending));
+      final pending = shortcut(status: PathService.statusPending, id: '7');
 
-    // The submitter and repeat confirmations do not count.
-    await PathService.confirmPath('shortcut', 'rider@example.com');
-    await PathService.confirmPath('shortcut', 'a@example.com');
-    await PathService.confirmPath('shortcut', 'A@example.com');
-    var path = await PathService.confirmPath('shortcut', 'b@example.com');
-    expect(path!.confirmations, ['a@example.com', 'b@example.com']);
-    expect(path.isPending, isTrue);
-    expect(await PathService.loadVerifiedPaths(), isEmpty);
-
-    path = await PathService.confirmPath('shortcut', 'c@example.com');
-    expect(path!.isVerified, isTrue);
-    expect(await PathService.loadVerifiedPaths(), hasLength(1));
+      await expectLater(
+        PathService.confirmPath(pending),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having(
+                (e) => e.message,
+                'message',
+                'You already reviewed this route.',
+              ),
+        ),
+      );
+    });
   });
 
   test('recording drops bad fixes and rejects short tracks', () {

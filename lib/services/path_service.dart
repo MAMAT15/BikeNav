@@ -1,46 +1,27 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-// One recorded GPS fix. Time and accuracy are optional so paths saved before
-// they were recorded still load.
+import '../api_client.dart';
+
+// One recorded GPS fix. Time and accuracy are only known while recording;
+// paths loaded from the backend have neither.
 class TrackPoint {
   final LatLng point;
   final DateTime? time;
   final double? accuracy;
 
   const TrackPoint({required this.point, this.time, this.accuracy});
-
-  Map<String, dynamic> toMap() => {
-    'latitude': point.latitude,
-    'longitude': point.longitude,
-    if (time != null) 'time': time!.toIso8601String(),
-    if (accuracy != null) 'accuracy': accuracy,
-  };
-
-  static TrackPoint? tryParse(Object? value) {
-    if (value is! Map) return null;
-    final latitude = value['latitude'];
-    final longitude = value['longitude'];
-    if (latitude is! num || longitude is! num) return null;
-    final time = value['time'];
-    final accuracy = value['accuracy'];
-    return TrackPoint(
-      point: LatLng(latitude.toDouble(), longitude.toDouble()),
-      time: time is String ? DateTime.tryParse(time) : null,
-      accuracy: accuracy is num ? accuracy.toDouble() : null,
-    );
-  }
 }
 
-// A community-submitted bike path.
+// A community-submitted bike path, as the backend stores it.
 class CommunityPath {
   final String id;
-  final String submitter;
+  final bool submittedByMe;
   final String startName;
   final String endName;
+  final LatLng? startPoint;
+  final LatLng? endPoint;
   final String description;
   final String status;
   final String date;
@@ -49,26 +30,28 @@ class CommunityPath {
   final double durationSeconds;
   final String bikeType;
   final bool oneWay;
-  final List<String> confirmations;
+  final int confirmations;
 
-  // Any other saved fields (for example startLatitude) are kept as they are.
-  final Map<String, dynamic> extra;
+  // 'confirm', 'reject' or null. Each rider has one vote per path.
+  final String? myVerdict;
 
   const CommunityPath({
     required this.id,
-    required this.submitter,
     required this.startName,
     required this.endName,
     required this.points,
     required this.lengthMeters,
     required this.date,
+    this.submittedByMe = false,
+    this.startPoint,
+    this.endPoint,
     this.description = '',
     this.status = PathService.statusPending,
     this.durationSeconds = 0,
     this.bikeType = '',
     this.oneWay = false,
-    this.confirmations = const [],
-    this.extra = const {},
+    this.confirmations = 0,
+    this.myVerdict,
   });
 
   bool get isVerified =>
@@ -81,18 +64,18 @@ class CommunityPath {
 
   List<LatLng> get polyline => points.map((p) => p.point).toList();
 
-  bool isSubmittedBy(String email) =>
-      submitter.isNotEmpty && submitter.toLowerCase() == email.toLowerCase();
-
-  bool isConfirmedBy(String email) =>
-      confirmations.any((user) => user.toLowerCase() == email.toLowerCase());
-
-  CommunityPath copyWith({String? status, List<String>? confirmations}) {
+  CommunityPath copyWith({
+    String? status,
+    int? confirmations,
+    String? myVerdict,
+  }) {
     return CommunityPath(
       id: id,
-      submitter: submitter,
+      submittedByMe: submittedByMe,
       startName: startName,
       endName: endName,
+      startPoint: startPoint,
+      endPoint: endPoint,
       points: points,
       lengthMeters: lengthMeters,
       date: date,
@@ -102,78 +85,79 @@ class CommunityPath {
       bikeType: bikeType,
       oneWay: oneWay,
       confirmations: confirmations ?? this.confirmations,
-      extra: extra,
+      myVerdict: myVerdict ?? this.myVerdict,
     );
   }
 
-  Map<String, dynamic> toMap() => {
-    ...extra,
-    'id': id,
-    'submitter': submitter,
-    'start': startName,
-    'end': endName,
-    'description': description,
-    'status': status,
-    'date': date,
-    'lengthMeters': lengthMeters,
-    'durationSeconds': durationSeconds,
-    'bikeType': bikeType,
-    'oneWay': oneWay,
-    'confirmations': confirmations,
-    'points': points.map((p) => p.toMap()).toList(),
-  };
+  // The body for POST /navigation/routes.
+  Map<String, dynamic> toApi() {
+    final start = startPoint ?? points.first.point;
+    final end = endPoint ?? points.last.point;
+    return {
+      'startName': startName,
+      'endName': endName,
+      'start': {'lat': start.latitude, 'lon': start.longitude},
+      'end': {'lat': end.latitude, 'lon': end.longitude},
+      'description': description.trim(),
+      'durationSeconds': durationSeconds,
+      'bikeType': bikeType,
+      'oneWay': oneWay,
+      // GeoJSON order is [longitude, latitude].
+      'path': {
+        'type': 'LineString',
+        'coordinates': [
+          for (final p in points) [p.point.longitude, p.point.latitude],
+        ],
+      },
+    };
+  }
 
-  // Reads a saved path. Fields added after the first Add Path version get
-  // defaults, so paths already saved on a device still load.
-  static CommunityPath? tryParse(Object? value) {
+  // Reads one route from GET /navigation/routes. Returns null when it has
+  // no usable path.
+  static CommunityPath? fromApi(Object? value) {
     if (value is! Map) return null;
-    final map = Map<String, dynamic>.from(value);
+    final path = value['path'];
+    final coordinates = path is Map ? path['coordinates'] : null;
+    if (coordinates is! List) return null;
 
-    final savedPoints = map['points'];
     final points = <TrackPoint>[];
-    if (savedPoints is List) {
-      for (final item in savedPoints) {
-        final point = TrackPoint.tryParse(item);
-        if (point != null) points.add(point);
+    for (final c in coordinates) {
+      // GeoJSON order is [longitude, latitude].
+      if (c is List && c.length >= 2 && c[0] is num && c[1] is num) {
+        final lon = (c[0] as num).toDouble();
+        final lat = (c[1] as num).toDouble();
+        points.add(TrackPoint(point: LatLng(lat, lon)));
       }
     }
+    if (points.length < 2) return null;
 
-    final date = map['date']?.toString() ?? '';
-    final savedId = map['id'];
-    final savedLength = map['lengthMeters'];
-    final savedDuration = map['durationSeconds'];
-    final savedConfirmations = map['confirmations'];
+    LatLng? place(Object? p) => p is Map && p['lat'] is num && p['lon'] is num
+        ? LatLng((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble())
+        : null;
+    double number(Object? n) => n is num ? n.toDouble() : 0.0;
 
-    var durationSeconds = 0.0;
-    if (savedDuration is num) {
-      durationSeconds = savedDuration.toDouble();
-    } else if (points.length > 1 &&
-        points.first.time != null &&
-        points.last.time != null) {
-      durationSeconds =
-          points.last.time!.difference(points.first.time!).inMilliseconds /
-          1000;
-    }
+    final length = value['lengthMeters'];
+    final verdict = value['myVerdict'];
 
     return CommunityPath(
-      id: savedId is String && savedId.isNotEmpty ? savedId : 'legacy-$date',
-      submitter: map['submitter']?.toString() ?? '',
-      startName: map['start']?.toString() ?? 'Start',
-      endName: map['end']?.toString() ?? 'End',
-      description: map['description']?.toString() ?? '',
-      status: map['status']?.toString() ?? PathService.statusPending,
-      date: date,
+      id: value['id'].toString(),
+      submittedByMe: value['submittedByMe'] == true,
+      startName: value['startName']?.toString() ?? 'Start',
+      endName: value['endName']?.toString() ?? 'End',
+      startPoint: place(value['start']),
+      endPoint: place(value['end']),
+      description: value['description']?.toString() ?? '',
+      status: PathService.displayStatus(value['status']?.toString() ?? ''),
+      date: value['createdAt']?.toString() ?? '',
       points: points,
-      lengthMeters: savedLength is num
-          ? savedLength.toDouble()
+      lengthMeters: length is num
+          ? length.toDouble()
           : PathService.trackLength(points.map((p) => p.point).toList()),
-      durationSeconds: durationSeconds < 0 ? 0 : durationSeconds,
-      bikeType: map['bikeType']?.toString() ?? '',
-      oneWay: map['oneWay'] == true,
-      confirmations: savedConfirmations is List
-          ? savedConfirmations.map((user) => user.toString()).toList()
-          : const [],
-      extra: map,
+      durationSeconds: number(value['durationSeconds']),
+      bikeType: value['bikeType']?.toString() ?? '',
+      oneWay: value['oneWay'] == true,
+      confirmations: number(value['confirmations']).round(),
+      myVerdict: verdict is String ? verdict : null,
     );
   }
 }
@@ -200,15 +184,20 @@ class PathCandidate {
       : '${path.startName} to ${path.endName}';
 }
 
-// Reads and writes community paths. Screens only call these methods, so the
-// storage behind them can move to a shared backend later.
+// Reads and writes community paths through the BikeNav backend. Screens only
+// call these methods.
 class PathService {
-  static const String _pathsKey = 'bike_nav_paths';
-
   static const String statusPending = 'Pending';
   static const String statusVerified = 'Verified';
+  static const String statusRejected = 'Rejected';
+
+  // The database uses lowercase statuses; the app shows them capitalized.
+  static String displayStatus(String status) => status.isEmpty
+      ? statusPending
+      : status[0].toUpperCase() + status.substring(1).toLowerCase();
 
   // Confirmations from other riders needed before a path is used in routing.
+  // Keep this equal to the backend's VERIFY_THRESHOLD.
   static const int confirmationsToVerify = 3;
 
   // Recording quality bar.
@@ -226,68 +215,58 @@ class PathService {
   // Skip a path if going via it is this much longer than the normal route.
   static const double maxDetourFactor = 1.3;
 
-  static Future<List<dynamic>> _loadSaved() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getString(_pathsKey);
-    if (data == null) return [];
-    final saved = jsonDecode(data);
-    return saved is List ? List<dynamic>.from(saved) : [];
-  }
+  // Paths the rider can see: their own in any status, plus other riders'
+  // pending and verified paths. With near, other riders' paths are limited
+  // to the backend's radius (25 km by default).
+  static Future<List<CommunityPath>> loadPaths({
+    LatLng? near,
+    String? status,
+  }) async {
+    final query = <String, String>{
+      if (near != null) 'near': '${near.latitude},${near.longitude}',
+      'status': ?status,
+    };
+    final uri = Uri(
+      path: '/navigation/routes',
+      queryParameters: query.isEmpty ? null : query,
+    );
+    final body = await ApiClient.getJson(uri.toString());
+    final routes = body['routes'];
+    if (routes is! List) return [];
 
-  static Future<void> _save(List<dynamic> paths) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = await prefs.setString(_pathsKey, jsonEncode(paths));
-    if (!saved) throw StateError('Could not save path data.');
-  }
-
-  static Future<List<CommunityPath>> loadPaths() async {
-    final saved = await _loadSaved();
     final paths = <CommunityPath>[];
-    for (final item in saved) {
-      final path = CommunityPath.tryParse(item);
+    for (final route in routes) {
+      final path = CommunityPath.fromApi(route);
       if (path != null) paths.add(path);
     }
     return paths;
   }
 
-  static Future<List<CommunityPath>> loadVerifiedPaths() async {
-    final paths = await loadPaths();
-    return paths.where((path) => path.isVerified).toList();
-  }
+  static Future<List<CommunityPath>> loadVerifiedPaths({LatLng? near}) =>
+      loadPaths(near: near, status: 'verified');
 
+  // Submits a recorded path. The backend saves it as pending.
   static Future<void> savePath(CommunityPath path) async {
-    final saved = await _loadSaved();
-    saved.add(path.toMap());
-    await _save(saved);
+    await ApiClient.sendJson('POST', '/navigation/routes', path.toApi());
   }
 
-  // Records that a rider rode this path. Each rider counts once and the
-  // submitter cannot confirm their own path. The path becomes verified once
-  // it has enough confirmations. Returns the path as it is after the call.
-  static Future<CommunityPath?> confirmPath(String id, String userEmail) async {
-    final saved = await _loadSaved();
-    for (var index = 0; index < saved.length; index++) {
-      final path = CommunityPath.tryParse(saved[index]);
-      if (path == null || path.id != id) continue;
-
-      if (userEmail.trim().isEmpty ||
-          path.isSubmittedBy(userEmail) ||
-          path.isConfirmedBy(userEmail)) {
-        return path;
-      }
-
-      final confirmations = [...path.confirmations, userEmail];
-      final updated = path.copyWith(
-        confirmations: confirmations,
-        status: path.isPending && confirmations.length >= confirmationsToVerify
-            ? statusVerified
-            : path.status,
-      );
-      saved[index] = updated.toMap();
-      await _save(saved);
-      return updated;
-    }
-    return null;
+  // Records that the signed-in rider rode this path. The backend refuses
+  // the rider's own path (403) and a second vote (409); both come back as an
+  // ApiException with a message the rider can read. Returns the path with
+  // the backend's new status and confirmation count.
+  static Future<CommunityPath> confirmPath(CommunityPath path) async {
+    final result = await ApiClient.sendJson(
+      'POST',
+      '/navigation/routes/${path.id}/review',
+      {'verdict': 'confirm'},
+    );
+    final status = result['status'];
+    final confirmations = result['confirmations'];
+    return path.copyWith(
+      status: status is String ? displayStatus(status) : null,
+      confirmations: confirmations is num ? confirmations.round() : null,
+      myVerdict: 'confirm',
+    );
   }
 
   static String newId() {
