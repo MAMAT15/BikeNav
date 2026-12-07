@@ -52,15 +52,11 @@ Riders can record routes and submit them as community paths. Each path includes:
 - bike type metadata
 - confirmation counts from other users
 
-<<<<<<< Updated upstream
-A path is only considered verified after enough riders confirm it, and verified community paths can be used as route shortcuts when they improve the trip.
-=======
-Community paths and reviews are stored in the Supabase database through the authenticated BikeNav backend. Submissions are compared with a Valhalla bicycle route between the recorded endpoints, then checked against saved non-rejected community paths before any uncovered sections are submitted. New paths are stored as pending and become eligible for future navigation only after community verification. Older paths saved by previous app versions remain available on their original device but are not automatically migrated to Supabase. A Valhalla route comparison identifies differences from that generated route, not whether a road is absent from Valhalla's underlying map.
->>>>>>> Stashed changes
+Community paths are saved in SharedPreferences on the device. Submissions compare against Valhalla's primary bicycle route and up to two alternatives (Valhalla may return fewer). Each pair of recorded GPS points is sampled along its length and must be at least 70% outside the 35 m match distance of every returned Valhalla route and locally saved non-rejected path. Consecutive qualifying sections are grouped and saved as separate pending paths; sections under 30 m and the full ride as one route are not saved. The recorded ride must be at least 30 m. Paths remain pending until three other riders confirm them locally; verified paths can then be used for future navigation on that device. Paths are not synchronized to a backend or shared across devices. A Valhalla comparison checks generated routes, not whether a road is absent from Valhalla's underlying map.
 
 ### Route optimization
 
-BikeNav can compare a standard bike route against verified community paths and prefer the path-based option when it produces a faster route. This creates a lightweight community-driven routing layer without requiring a backend database.
+BikeNav can compare a standard bike route against locally saved verified community paths and prefer the path-based option when it produces a faster route.
 
 ## Tech stack
 
@@ -71,26 +67,20 @@ BikeNav can compare a standard bike route against verified community paths and p
 - OpenStreetMap-based search and route APIs
 - Local persistence using SharedPreferences
 
-<<<<<<< Updated upstream
-=======
 ## Project Structure
 
 ```text
 lib/
-  auth_gateway.dart          # Handles Supabase sign-in and sign-up
-  config.dart                # Supabase project configuration
   main.dart                  # App entry point, map, and main navigation
   screens/
     add_path.dart            # Records and submits community paths
     community_paths.dart     # Displays and confirms community paths
-    route_preferences.dart   # Bike and route preference settings
-  services/
     mta_subway_service.dart  # Loads and processes MTA schedule data
-    path_service.dart        # Loads and saves Supabase community paths
+    path_service.dart        # Loads, saves, and compares local community paths
+    route_preferences.dart   # Bike and route preference settings
 
 test/
   community_paths_test.dart          # Tests community path features
-  fake_auth_gateway.dart             # Fake authentication service for testing
   mta_subway_service_test.dart        # Tests MTA schedule functionality
   route_preferences_test.dart        # Tests route preference settings
   train_station_selection_test.dart  # Tests train station selection
@@ -99,7 +89,6 @@ test/
 supabase/
   migrations/                # Database migration files
 ```
->>>>>>> Stashed changes
 
 ## Prerequisites
 
@@ -160,16 +149,11 @@ The APK is generated at:
 ```text
 build/app/outputs/flutter-apk/app-release.apk
 ```
-## For Users Usage
 
-<<<<<<< Updated upstream
-Go to Releases and download the latest version on your android phone as an APK file. Keep an eye out for new releases as it will include more features and optimizations.
-=======
 ## Current Project Notes
 
-- Supabase is used for account authentication.
-- Bike profiles are currently stored locally using SharedPreferences.
-- Community paths and reviews use the authenticated BikeNav backend and Supabase PostGIS database. Paths saved by older app versions remain device-local and are not automatically migrated.
+- Accounts, bike profiles, and community paths are stored locally using SharedPreferences.
+- The backend code is not currently connected to the app; community paths do not sync across devices.
 - The MTA timetable uses published schedule data, not real-time train arrivals or service alerts.
 - Place search uses Photon, and bicycle routes are requested from Valhalla.
 - The map uses OpenStreetMap-based map tiles. Follow the tile provider's usage policy when deploying the app to more users.
@@ -177,7 +161,6 @@ Go to Releases and download the latest version on your android phone as an APK f
 ## Releases
 
 Android users can install a published APK from the repository's Releases page when a release is available.
->>>>>>> Stashed changes
 
 ## License
 

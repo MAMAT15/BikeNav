@@ -230,7 +230,6 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     final toReview = paths.where((path) {
       if (!path.isPending ||
-          path.isLocalOnly ||
           path.isSubmittedBy(widget.userEmail)) {
         return false;
       }

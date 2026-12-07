@@ -718,6 +718,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   static const _trainLineColor = Color(0xFF8E24AA);
   static const _transferColor = Color(0xFFE65100);
+  static const double _navigationZoom = 18;
 
   final MapController _mapController = MapController();
   final TextEditingController _originController = TextEditingController(
@@ -1068,7 +1069,7 @@ class _MapScreenState extends State<MapScreen> {
         _navigationMessage = 'Following your location';
         _nextDirectionIndex = 0;
       });
-      _mapController.move(location, 16);
+      _mapController.move(location, _navigationZoom);
       _positionSubscription =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -1113,7 +1114,7 @@ class _MapScreenState extends State<MapScreen> {
     final location = LatLng(position.latitude, position.longitude);
     _updateNextDirection(location);
     setState(() => _currentLocation = location);
-    _mapController.move(location, 16);
+    _mapController.move(location, _navigationZoom);
 
     final now = DateTime.now();
     final lastRecalculation = _lastRecalculation;
@@ -2168,26 +2169,92 @@ class RouteService {
     bool avoidFerries = false,
     RoutePreferences preferences = const RoutePreferences(),
   }) async {
+    final response = await _fetchBikeRoutes(
+      start: start,
+      end: end,
+      avoidFerries: avoidFerries,
+      preferences: preferences,
+    );
+    return parseValhallaResponse(response, avoidFerries: avoidFerries);
+  }
+
+  static Future<List<RouteResult>> fetchBikeRoutes({
+    required LatLng start,
+    required LatLng end,
+    bool avoidFerries = false,
+    RoutePreferences preferences = const RoutePreferences(),
+  }) async {
+    final response = await _fetchBikeRoutes(
+      start: start,
+      end: end,
+      avoidFerries: avoidFerries,
+      preferences: preferences,
+      includeAlternates: true,
+    );
+    final routes = <RouteResult>[
+      parseValhallaResponse(response, avoidFerries: avoidFerries),
+    ];
+    final alternates = response['alternates'];
+    if (alternates == null) return routes;
+    if (alternates is! List) {
+      throw const FormatException(
+        'Valhalla returned invalid bicycle route alternatives.',
+      );
+    }
+
+    for (final value in alternates) {
+      if (value is! Map) {
+        throw const FormatException(
+          'Valhalla returned an invalid bicycle route alternative.',
+        );
+      }
+      final alternate = Map<String, dynamic>.from(value);
+      final trip = alternate['trip'];
+      final routeBody = trip is Map
+          ? {'trip': Map<String, dynamic>.from(trip)}
+          : alternate['legs'] is List
+          ? {'trip': alternate}
+          : null;
+      if (routeBody == null) {
+        throw const FormatException(
+          'Valhalla returned an invalid bicycle route alternative.',
+        );
+      }
+      routes.add(
+        parseValhallaResponse(routeBody, avoidFerries: avoidFerries),
+      );
+    }
+    return routes;
+  }
+
+  static Future<Map<String, dynamic>> _fetchBikeRoutes({
+    required LatLng start,
+    required LatLng end,
+    required bool avoidFerries,
+    required RoutePreferences preferences,
+    bool includeAlternates = false,
+  }) async {
+    final body = requestBody(
+      start: start,
+      end: end,
+      avoidFerries: avoidFerries,
+      preferences: preferences,
+    );
+    if (includeAlternates) body['alternates'] = 2;
     final response = await http.post(
       Uri.https('valhalla1.openstreetmap.de', '/route'),
       headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode(
-        requestBody(
-          start: start,
-          end: end,
-          avoidFerries: avoidFerries,
-          preferences: preferences,
-        ),
-      ),
+      body: jsonEncode(body),
     );
     if (response.statusCode != 200) {
       throw Exception('Bike route request failed (${response.statusCode}).');
     }
 
-    return parseValhallaResponse(
-      jsonDecode(response.body) as Map<String, dynamic>,
-      avoidFerries: avoidFerries,
-    );
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Valhalla returned an invalid bike route.');
+    }
+    return decoded;
   }
 
   // At most this many community paths are tried per trip, to keep the

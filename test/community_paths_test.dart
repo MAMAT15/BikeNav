@@ -8,14 +8,10 @@ import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:bike_nav/api_client.dart';
-import 'package:bike_nav/auth_gateway.dart';
 import 'package:bike_nav/main.dart';
 import 'package:bike_nav/screens/add_path.dart';
 import 'package:bike_nav/screens/path_service.dart';
 import 'package:bike_nav/screens/route_preferences.dart';
-
-import 'fake_auth_gateway.dart';
 
 // A path exactly as the first Add Path version saved it.
 const Map<String, dynamic> legacyPath = {
@@ -35,14 +31,17 @@ const Map<String, dynamic> legacyPath = {
   ],
 };
 
-CommunityPath shortcut({String status = PathService.statusVerified}) {
+CommunityPath shortcut({
+  String id = 'shortcut',
+  String status = PathService.statusVerified,
+}) {
   const points = [
     TrackPoint(point: LatLng(40.0, -73.998)),
     TrackPoint(point: LatLng(40.0, -73.99)),
     TrackPoint(point: LatLng(40.0, -73.982)),
   ];
   return CommunityPath(
-    id: 'shortcut',
+    id: id,
     submitter: 'rider@example.com',
     startName: 'West gate',
     endName: 'East gate',
@@ -143,10 +142,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    authGateway = FakeAuthGateway(currentEmail: 'rider@example.com');
-    ApiClient.httpClient = MockClient(
-      (_) async => http.Response(jsonEncode({'routes': []}), 200),
-    );
   });
 
   test('loads a path saved before the new fields existed', () async {
@@ -169,126 +164,48 @@ void main() {
     expect(path.confirmations, isEmpty);
   });
 
-  test('loads Supabase routes and maps ownership and review state', () async {
-    ApiClient.httpClient = MockClient((request) async {
-      expect(request.method, 'GET');
-      expect(request.url.path, '/navigation/routes');
-      expect(request.headers['Authorization'], 'Bearer test-token');
-      return http.Response(
-        jsonEncode({
-          'routes': [
-            apiRoute(
-              id: 17,
-              status: 'verified',
-              submittedByMe: true,
-              confirmations: 3,
-              myVerdict: 'confirm',
-            ),
-          ],
-        }),
-        200,
-      );
-    });
-
-    final paths = await PathService.loadPaths(userEmail: 'rider@example.com');
-
-    expect(paths, hasLength(1));
-    final path = paths.single;
-    expect(path.id, '17');
-    expect(path.submitter, 'rider@example.com');
-    expect(path.startName, 'Park gate');
-    expect(path.status, 'verified');
-    expect(path.points, hasLength(2));
-    expect(path.lengthMeters, 852);
-    expect(path.durationSeconds, 180);
-    expect(path.confirmations, hasLength(3));
-    expect(path.isConfirmedBy('rider@example.com'), isTrue);
-    expect(path.hasReviewedBy('rider@example.com'), isTrue);
-  });
-
   test(
-    'saves community paths to the authenticated backend as GeoJSON',
+    'saves submitted paths locally and reloads them without duplicates',
     () async {
-      final bodies = <Map<String, dynamic>>[];
-      ApiClient.httpClient = MockClient((request) async {
-        expect(request.method, 'POST');
-        expect(request.url.path, '/navigation/routes/batch');
-        expect(request.headers['Authorization'], 'Bearer test-token');
-        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
-        return http.Response(
-          jsonEncode({
-            'routes': [
-              for (
-                var index = 0;
-                index < (bodies.last['routes'] as List).length;
-                index++
-              )
-                {'id': 42 + index, 'status': 'pending'},
-            ],
-          }),
-          201,
-        );
-      });
-
       final path = shortcut(status: PathService.statusPending);
       final extraPath = shortcut(
         status: PathService.statusPending,
         id: 'extra',
       );
-      await PathService.savePaths([path, extraPath]);
 
-      expect(bodies, hasLength(1));
-      final savedPaths = bodies.single['routes'] as List;
-      expect(savedPaths, hasLength(2));
-      final savedPath = savedPaths.first as Map;
-      expect(savedPath['startName'], path.startName);
-      expect(savedPath['endName'], path.endName);
-      expect(savedPath['oneWay'], isFalse);
-      expect(savedPath['path'], {
-        'type': 'LineString',
-        'coordinates': [
-          [-73.998, 40.0],
-          [-73.99, 40.0],
-          [-73.982, 40.0],
-        ],
-      });
+      await PathService.savePaths([path, extraPath]);
+      await PathService.savePaths([
+        path.copyWith(status: PathService.statusVerified),
+      ]);
+
+      final paths = await PathService.loadPaths(userEmail: 'rider@example.com');
+      expect(paths, hasLength(2));
+      final savedPath = paths.singleWhere((item) => item.id == path.id);
+      expect(savedPath.isVerified, isTrue);
+      expect(savedPath.isLocalOnly, isTrue);
+      expect(
+        paths.singleWhere((item) => item.id == 'extra').isLocalOnly,
+        isTrue,
+      );
     },
   );
 
   test(
-    'confirms routes through Supabase review and reads updated status',
+    'local confirmations verify a path and persist for offline routing',
     () async {
-      final methods = <String>[];
-      ApiClient.httpClient = MockClient((request) async {
-        methods.add(request.method);
-        if (request.method == 'GET') {
-          return http.Response(
-            jsonEncode({
-              'routes': [apiRoute(id: 17, confirmations: 2)],
-            }),
-            200,
-          );
-        }
-        if (request.method == 'POST') {
-          expect(request.url.path, '/navigation/routes/17/review');
-          expect(jsonDecode(request.body), {'verdict': 'confirm'});
-          return http.Response(
-            jsonEncode({
-              'status': 'verified',
-              'confirmations': 3,
-              'rejections': 0,
-            }),
-            200,
-          );
-        }
-        return http.Response(jsonEncode({'error': 'Not found'}), 404);
-      });
+      final path = shortcut(status: PathService.statusPending);
+      await PathService.savePaths([path]);
 
-      final path = await PathService.confirmPath('17', 'rider@example.com');
+      await PathService.confirmPath(path.id, 'rider-two@example.com');
+      await PathService.confirmPath(path.id, 'rider-three@example.com');
+      final verified = await PathService.confirmPath(
+        path.id,
+        'rider-four@example.com',
+      );
 
-      expect(methods, ['GET', 'POST']);
-      expect(path!.isVerified, isTrue);
-      expect(path.isConfirmedBy('rider@example.com'), isTrue);
+      expect(verified!.isVerified, isTrue);
+      expect(verified.confirmations, hasLength(3));
+      expect((await PathService.loadVerifiedPaths()).single.id, path.id);
     },
   );
 
@@ -340,11 +257,13 @@ void main() {
 
       final extra = PathService.extraSegmentsComparedTo(
         submittedPoints: submitted,
-        valhallaPoints: const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+        valhallaRoutes: [
+          const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+        ],
       );
 
       expect(extra, hasLength(1));
-      expect(extra.single.length, 9);
+      expect(extra.single.length, 7);
       expect(
         PathService.trackLength(
           extra.single.map((point) => point.point).toList(),
@@ -365,7 +284,9 @@ void main() {
       expect(
         PathService.extraSegmentsComparedTo(
           submittedPoints: submitted,
-          valhallaPoints: const [LatLng(40.0, -74.0), LatLng(40.0, -73.996)],
+          valhallaRoutes: [
+            const [LatLng(40.0, -74.0), LatLng(40.0, -73.996)],
+          ],
         ),
         isEmpty,
       );
@@ -405,7 +326,7 @@ void main() {
         existingPaths: [coveredFirstHalf],
       );
       expect(uncovered, hasLength(1));
-      expect(uncovered.single.first.point, points[5].point);
+      expect(uncovered.single.first.point, points[6].point);
       expect(uncovered.single.last.point, points.last.point);
 
       final coveredSecondHalf = existingPath(
@@ -430,28 +351,7 @@ void main() {
     },
   );
 
-  test('sends uncovered extra segments to the community database', () async {
-    final savedBodies = <Map<String, dynamic>>[];
-    ApiClient.httpClient = MockClient((request) async {
-      if (request.method == 'POST') {
-        savedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
-        return http.Response(
-          jsonEncode({
-            'routes': [
-              for (
-                var index = 0;
-                index < (savedBodies.last['routes'] as List).length;
-                index++
-              )
-                {'id': index + 1, 'status': 'pending'},
-            ],
-          }),
-          201,
-        );
-      }
-      return http.Response(jsonEncode({'routes': []}), 200);
-    });
-
+  test('saves uncovered extra segments locally for offline use', () async {
     final submitted = [
       for (final longitude in [-74.0, -73.999])
         TrackPoint(point: LatLng(40.0, longitude)),
@@ -462,7 +362,9 @@ void main() {
     ];
     final extra = PathService.extraSegmentsComparedTo(
       submittedPoints: submitted,
-      valhallaPoints: const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+      valhallaRoutes: [
+        const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+      ],
     ).single;
     final extraPath = CommunityPath(
       id: 'local-extra',
@@ -478,31 +380,207 @@ void main() {
     );
     await PathService.savePaths([extraPath]);
 
-    expect(savedBodies, hasLength(1));
-    final savedPath = (savedBodies.single['routes'] as List).single as Map;
-    expect(savedPath['startName'], 'Extra segment start');
-    expect((savedPath['path'] as Map)['type'], 'LineString');
+    final savedPath = (await PathService.loadPaths()).single;
+    expect(savedPath.startName, 'Extra segment start');
+    expect(savedPath.isLocalOnly, isTrue);
+    expect(savedPath.points, hasLength(extra.length));
+  });
 
-    final savedRemotePath = CommunityPath.fromApiMap(
-      apiRoute(
-        id: 21,
-        status: 'verified',
-        confirmations: 3,
-        coordinates: extra
-            .map((point) => <num>[point.point.longitude, point.point.latitude])
-            .toList(),
-      ),
-      userEmail: 'rider@example.com',
-    )!;
+  test(
+    'keeps only adjacent segments at least 70% different from saved paths',
+    () {
+      final points = [
+        for (final longitude in [0.0, 0.003, 0.006, 0.009])
+          TrackPoint(point: LatLng(0, longitude)),
+      ];
+      final existingMiddle = CommunityPath(
+        id: 'existing-middle',
+        submitter: 'other-rider@example.com',
+        startName: 'Existing start',
+        endName: 'Existing end',
+        points: points.sublist(1, 3),
+        lengthMeters: PathService.trackLength(
+          points.sublist(1, 3).map((point) => point.point).toList(),
+        ),
+        date: '2026-11-01',
+      );
+
+      final uncovered = PathService.uncoveredCommunitySegments(
+        extraSegments: [points],
+        existingPaths: [existingMiddle],
+      );
+
+      expect(uncovered, hasLength(2));
+      expect(uncovered[0].map((point) => point.point), [
+        points[0].point,
+        points[1].point,
+      ]);
+      expect(uncovered[1].map((point) => point.point), [
+        points[2].point,
+        points[3].point,
+      ]);
+    },
+  );
+
+  test('rejects segments with less than 70% uncovered length', () {
+    final submitted = [
+      TrackPoint(point: const LatLng(0, 0)),
+      TrackPoint(point: const LatLng(0, 0.01)),
+    ];
+    final existingPath = CommunityPath(
+      id: 'existing-mostly-covered',
+      submitter: 'other-rider@example.com',
+      startName: 'Existing start',
+      endName: 'Existing end',
+      points: [
+        TrackPoint(point: const LatLng(0, 0)),
+        TrackPoint(point: const LatLng(0, 0.004)),
+      ],
+      lengthMeters: 0,
+      date: '2026-11-01',
+    );
+
     expect(
-      PathService.candidatesFor(
-        start: extra.first.point,
-        end: extra.last.point,
-        baselineMeters: extraPath.lengthMeters,
-        paths: [savedRemotePath],
+      PathService.uncoveredCommunitySegments(
+        extraSegments: [submitted],
+        existingPaths: [existingPath],
+      ),
+      isEmpty,
+    );
+  });
+
+  test('keeps segments when exactly 70% of their length is uncovered', () {
+    final submitted = [
+      TrackPoint(point: const LatLng(0, 0)),
+      TrackPoint(point: const LatLng(0, 0.008993216)),
+    ];
+    final existingPath = CommunityPath(
+      id: 'existing-shorter-section',
+      submitter: 'other-rider@example.com',
+      startName: 'Existing start',
+      endName: 'Existing end',
+      points: [
+        TrackPoint(point: const LatLng(0, 0)),
+        TrackPoint(point: const LatLng(0, 0.00238373)),
+      ],
+      lengthMeters: 0,
+      date: '2026-11-01',
+    );
+
+    expect(
+      PathService.uncoveredCommunitySegments(
+        extraSegments: [submitted],
+        existingPaths: [existingPath],
       ),
       hasLength(1),
     );
+  });
+
+  test('requires at least 30 meters for a new section or recording', () {
+    final shortSegment = [
+      TrackPoint(point: const LatLng(0, 0)),
+      TrackPoint(point: const LatLng(0, 0.000265)),
+    ];
+    final acceptedSegment = [
+      TrackPoint(point: const LatLng(0, 0)),
+      TrackPoint(point: const LatLng(0, 0.00027)),
+    ];
+
+    expect(
+      PathService.uncoveredCommunitySegments(
+        extraSegments: [shortSegment],
+        existingPaths: const [],
+      ),
+      isEmpty,
+    );
+    expect(
+      PathService.uncoveredCommunitySegments(
+        extraSegments: [acceptedSegment],
+        existingPaths: const [],
+      ),
+      hasLength(1),
+    );
+
+    List<TrackPoint> recording(double endLongitude) => [
+      for (var index = 0; index < PathService.minTrackPoints; index++)
+        TrackPoint(
+          point: LatLng(
+            0,
+            endLongitude * index / (PathService.minTrackPoints - 1),
+          ),
+        ),
+    ];
+    expect(PathService.validateTrack(recording(0.0002608)), isNotNull);
+    expect(PathService.validateTrack(recording(0.0002788)), isNull);
+  });
+
+  test('filters submitted segments against every Valhalla bike route', () {
+    final submitted = [
+      TrackPoint(point: const LatLng(40.001, -74.0)),
+      TrackPoint(point: const LatLng(40.001, -73.99)),
+    ];
+
+    expect(
+      PathService.extraSegmentsComparedTo(
+        submittedPoints: submitted,
+        valhallaRoutes: [
+          const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+        ],
+      ),
+      hasLength(1),
+    );
+    expect(
+      PathService.extraSegmentsComparedTo(
+        submittedPoints: submitted,
+        valhallaRoutes: [
+          const [LatLng(40.0, -74.0), LatLng(40.0, -73.99)],
+          const [LatLng(40.001, -74.0), LatLng(40.001, -73.99)],
+        ],
+      ),
+      isEmpty,
+    );
+  });
+
+  test('fetches and parses available Valhalla bike alternatives', () async {
+    final requestedBodies = <Map<String, dynamic>>[];
+    Map<String, dynamic> trip(List<LatLng> points) {
+      final distance = PathService.trackLength(points);
+      return {
+        'summary': {'length': distance / 1000, 'time': distance / 4},
+        'legs': [
+          {
+            'shape': encodePolyline(
+              points.map((point) => [point.latitude, point.longitude]).toList(),
+              accuracyExponent: 6,
+            ),
+            'maneuvers': const [],
+          },
+        ],
+      };
+    }
+
+    final alternateMidpoint = const LatLng(40.001, -73.99);
+    final routes = await http.runWithClient(
+      () => RouteService.fetchBikeRoutes(start: start, end: end),
+      () => MockClient((request) async {
+        requestedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({
+            'trip': trip([start, end]),
+            'alternates': [
+              {
+                'trip': trip([start, alternateMidpoint, end]),
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    expect(requestedBodies.single['alternates'], 2);
+    expect(routes, hasLength(2));
+    expect(routes.last.points, contains(alternateMidpoint));
   });
 
   test('a recording must finish near the chosen destination', () {
