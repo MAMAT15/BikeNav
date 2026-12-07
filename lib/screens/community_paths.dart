@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../api_client.dart';
 import '../services/path_service.dart';
 
 // Lists the rider's own submissions and pending paths they can confirm.
@@ -30,10 +31,10 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
     loadPaths();
   }
 
-  // Loads the saved community paths shown on this screen.
+  // Loads the community paths shown on this screen from the backend.
   Future<void> loadPaths() async {
     try {
-      final loaded = await PathService.loadPaths();
+      final loaded = await PathService.loadPaths(near: widget.near);
 
       if (!mounted) return;
 
@@ -42,12 +43,14 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
         isLoading = false;
         loadError = null;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
 
       setState(() {
         isLoading = false;
-        loadError = 'Could not load community paths.';
+        loadError = error is ApiException
+            ? error.message
+            : 'Could not load community paths.';
       });
     }
   }
@@ -65,16 +68,20 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
   }
 
   // Confirm that the rider rode this path
-  // Adds this rider's confirmation, then reloads the path list.
+  // Sends this rider's confirmation, then reloads the path list.
   Future<void> confirmPath(CommunityPath path) async {
     setState(() => confirmingId = path.id);
 
     CommunityPath? updated;
+    String problem = 'Could not confirm this path.';
 
     try {
-      updated = await PathService.confirmPath(path.id, widget.userEmail);
+      updated = await PathService.confirmPath(path);
+    } on ApiException catch (error) {
+      // For example a second vote, or a path that is no longer pending.
+      problem = error.message;
     } catch (_) {
-      updated = null;
+      // Keep the general message.
     }
 
     if (!mounted) return;
@@ -83,7 +90,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     if (updated == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not confirm this path.')),
+        SnackBar(content: Text(problem)),
       );
       return;
     }
@@ -129,7 +136,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
     ].join(' · ');
 
     final distance = distanceTo(path);
-    final alreadyConfirmed = path.isConfirmedBy(widget.userEmail);
+    final alreadyConfirmed = path.myVerdict != null;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -175,7 +182,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
           const SizedBox(height: 4),
           Text(
             [
-              'Confirmations: ${path.confirmations.length}/${PathService.confirmationsToVerify}',
+              'Confirmations: ${path.confirmations}/${PathService.confirmationsToVerify}',
               if (distance != null)
                 '${PathService.formatLength(distance)} away',
             ].join(' · '),
@@ -211,14 +218,10 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mine = paths
-        .where((path) => path.isSubmittedBy(widget.userEmail))
-        .toList();
+    final mine = paths.where((path) => path.submittedByMe).toList();
 
     final toReview = paths.where((path) {
-      if (!path.isPending || path.isSubmittedBy(widget.userEmail)) {
-        return false;
-      }
+      if (!path.isPending || path.submittedByMe) return false;
       final distance = distanceTo(path);
       return distance == null || distance <= nearbyMeters;
     }).toList();
@@ -230,9 +233,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
     }
 
     final verified = paths
-        .where(
-          (path) => path.isVerified && !path.isSubmittedBy(widget.userEmail),
-        )
+        .where((path) => path.isVerified && !path.submittedByMe)
         .toList();
 
     return Scaffold(

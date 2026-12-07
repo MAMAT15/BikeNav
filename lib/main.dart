@@ -1678,7 +1678,7 @@ class _MapScreenState extends State<MapScreen> {
       for (final path in _communityPaths)
         if (path.points.length > 1 &&
             (path.isVerified ||
-                (path.isPending && path.isSubmittedBy(widget.userEmail))))
+                (path.isPending && path.submittedByMe)))
           Polyline(
             points: path.polyline,
             strokeWidth: 4,
