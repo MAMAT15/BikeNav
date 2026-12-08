@@ -719,6 +719,7 @@ class _MapScreenState extends State<MapScreen> {
   static const _trainLineColor = Color(0xFF8E24AA);
   static const _transferColor = Color(0xFFE65100);
   static const double _navigationZoom = 18;
+  static const double _minimumHeadingSpeed = 0.5;
 
   final MapController _mapController = MapController();
   final TextEditingController _originController = TextEditingController(
@@ -744,6 +745,7 @@ class _MapScreenState extends State<MapScreen> {
   List<RouteInstruction> _directions = const [];
   StreamSubscription<Position>? _positionSubscription;
   int _nextDirectionIndex = 0;
+  double _navigationHeading = 0;
   String _routeSummary = 'Search for a destination to plan your ride.';
   String _navigationMessage = '';
   bool _isLoading = false;
@@ -831,7 +833,7 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
-  Future<LatLng> _getCurrentLocation() async {
+  Future<Position> _getCurrentPosition() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw Exception('Turn on location services and try again.');
     }
@@ -845,7 +847,11 @@ class _MapScreenState extends State<MapScreen> {
       throw Exception('Allow location access to use your current position.');
     }
 
-    final position = await Geolocator.getCurrentPosition();
+    return Geolocator.getCurrentPosition();
+  }
+
+  Future<LatLng> _getCurrentLocation() async {
+    final position = await _getCurrentPosition();
     return LatLng(position.latitude, position.longitude);
   }
 
@@ -1023,7 +1029,7 @@ class _MapScreenState extends State<MapScreen> {
         _trainRouteLegs = route.trainLegs;
         _directions = route.directions;
         _routeSummary = route.summary;
-        _routeUsesTrain = useTrains;
+        _routeUsesTrain = useTrains && route.trainLegs.isNotEmpty;
         _trainRouteStations = route.trainStations;
         _nextDirectionIndex = 0;
         _showAllDirections = false;
@@ -1060,7 +1066,8 @@ class _MapScreenState extends State<MapScreen> {
     if (_routePoints.isEmpty || _routeEnd == null) return;
 
     try {
-      final location = await _getCurrentLocation();
+      final position = await _getCurrentPosition();
+      final location = LatLng(position.latitude, position.longitude);
       if (!mounted) return;
       await _positionSubscription?.cancel();
       setState(() {
@@ -1068,8 +1075,10 @@ class _MapScreenState extends State<MapScreen> {
         _isNavigating = true;
         _navigationMessage = 'Following your location';
         _nextDirectionIndex = 0;
+        _navigationHeading = _usableHeading(position) ?? 0;
       });
-      _mapController.move(location, _navigationZoom);
+      _updateNextDirection(location);
+      _orientNavigationMap(location);
       _positionSubscription =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -1104,17 +1113,50 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _isNavigating = false;
       _isRecalculating = false;
+      _navigationHeading = 0;
       _navigationMessage = 'Navigation paused';
       _showNavigationPanel = false;
     });
+    _mapController.rotate(0);
+  }
+
+  void _orientNavigationMap(LatLng location) {
+    final nextDirection = _nextDirectionIndex < _directions.length
+        ? _directions[_nextDirectionIndex]
+        : null;
+    final routeRotation = RouteService.mapRotationForDirection(
+      location,
+      nextDirection,
+    );
+    if (routeRotation != null) {
+      _navigationHeading = -routeRotation;
+    }
+    _mapController.moveAndRotate(
+      location,
+      _navigationZoom,
+      routeRotation ?? -_navigationHeading,
+    );
+  }
+
+  double? _usableHeading(Position position) {
+    final heading = position.heading;
+    if (position.speed < _minimumHeadingSpeed ||
+        !position.speed.isFinite ||
+        !heading.isFinite ||
+        heading < 0 ||
+        heading >= 360) {
+      return null;
+    }
+    return heading;
   }
 
   void _handlePosition(Position position) {
     if (!mounted || !_isNavigating) return;
     final location = LatLng(position.latitude, position.longitude);
+    _navigationHeading = _usableHeading(position) ?? _navigationHeading;
     _updateNextDirection(location);
     setState(() => _currentLocation = location);
-    _mapController.move(location, _navigationZoom);
+    _orientNavigationMap(location);
 
     final now = DateTime.now();
     final lastRecalculation = _lastRecalculation;
@@ -1192,6 +1234,9 @@ class _MapScreenState extends State<MapScreen> {
         _navigationMessage = errorMessage;
       }
     });
+    if (result != null && _isNavigating) {
+      _orientNavigationMap(location);
+    }
   }
 
   void _showMtaStationDetails(MtaStation station, MtaTrainLeg? nextLeg) {
@@ -2220,9 +2265,7 @@ class RouteService {
           'Valhalla returned an invalid bicycle route alternative.',
         );
       }
-      routes.add(
-        parseValhallaResponse(routeBody, avoidFerries: avoidFerries),
-      );
+      routes.add(parseValhallaResponse(routeBody, avoidFerries: avoidFerries));
     }
     return routes;
   }
@@ -2349,9 +2392,24 @@ class RouteService {
       ),
     );
     if (trainJourney == null || trainJourney.isEmpty) {
-      throw Exception(
-        'No scheduled subway trip was found between '
-        '${boardingStation.name} and ${exitStation.name}.',
+      final bikeOnly = await planBikeRoute(
+        start: start,
+        end: end,
+        avoidFerries: avoidFerries,
+        preferences: preferences,
+      );
+      return RouteResult(
+        points: bikeOnly.points,
+        segments: bikeOnly.segments.isEmpty
+            ? [bikeOnly.points]
+            : bikeOnly.segments,
+        summary:
+            'No scheduled subway trip was found between '
+            '${boardingStation.name} and ${exitStation.name}. '
+            'Showing a bike-only route instead: ${bikeOnly.summary}',
+        directions: bikeOnly.directions,
+        distanceMeters: bikeOnly.distanceMeters,
+        durationSeconds: bikeOnly.durationSeconds,
       );
     }
 
@@ -2415,6 +2473,20 @@ class RouteService {
     final hour = time.hour % 12 == 0 ? 12 : time.hour % 12;
     return '$hour:${time.minute.toString().padLeft(2, '0')} '
         '${time.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  static double? mapRotationForDirection(
+    LatLng currentLocation,
+    RouteInstruction? direction,
+  ) {
+    final destination = direction?.endLocation;
+    if (destination == null ||
+        const Distance().as(LengthUnit.Meter, currentLocation, destination) <
+            1) {
+      return null;
+    }
+    // Bearings are clockwise from north; rotate the map in the opposite direction.
+    return -const Distance().bearing(currentLocation, destination);
   }
 
   // Builds start -> path entry -> recorded path -> path exit -> end.
