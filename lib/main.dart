@@ -19,6 +19,13 @@ import 'screens/community_paths.dart';
 import 'services/mta_subway_service.dart';
 import 'services/path_service.dart';
 import 'screens/route_preferences.dart';
+import 'theme/app_theme.dart';
+import 'services/distance_format.dart';
+import 'services/mta_line_colors.dart';
+import 'services/train_trip_summary.dart';
+import 'services/trip_progress.dart';
+import 'widgets/route_legend.dart';
+import 'widgets/train_direction_tile.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,10 +50,9 @@ class BikeNavApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'BikeNav',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2878F0)),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: ThemeMode.system,
       home: const AppStartGate(),
     );
   }
@@ -425,14 +431,25 @@ class _BikeProfileFormState extends State<_BikeProfileForm> {
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.pedal_bike, size: 30),
-                          const SizedBox(width: 12),
+                          CircleAvatar(
+                            radius: 24,
+                            backgroundColor: profile.isActive
+                                ? AppColors.blue
+                                : AppColors.blueTint,
+                            child: Icon(
+                              Icons.pedal_bike,
+                              color: profile.isActive
+                                  ? Colors.white
+                                  : AppColors.blue,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,9 +470,19 @@ class _BikeProfileFormState extends State<_BikeProfileForm> {
                         ],
                       ),
                       if (profile.isActive)
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Chip(label: Text('Active')),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Chip(
+                              avatar: Icon(
+                                Icons.check_circle,
+                                size: 18,
+                                color: AppColors.green,
+                              ),
+                              label: Text('Active'),
+                            ),
+                          ),
                         ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -595,7 +622,7 @@ class _BikeProfileEditDialogState extends State<_BikeProfileEditDialog> {
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
-		isExpanded: true,
+                isExpanded: true,
                 initialValue: _selectedType,
                 decoration: const InputDecoration(labelText: 'Bike type'),
                 items:
@@ -628,7 +655,7 @@ class _BikeProfileEditDialogState extends State<_BikeProfileEditDialog> {
               ),
               if (_isElectric)
                 DropdownButtonFormField<int>(
-		  isExpanded: true,
+                  isExpanded: true,
                   initialValue: _electricClass,
                   decoration: const InputDecoration(labelText: 'E-bike class'),
                   items: [1, 2, 3]
@@ -766,7 +793,6 @@ class _AuthScreenState extends State<AuthScreen> {
       decoration: const InputDecoration(
         labelText: 'Email',
         prefixIcon: Icon(Icons.email_outlined),
-        border: OutlineInputBorder(),
       ),
       validator: _validateEmail,
     );
@@ -787,7 +813,6 @@ class _AuthScreenState extends State<AuthScreen> {
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon),
-        border: const OutlineInputBorder(),
         suffixIcon: IconButton(
           onPressed: onToggleVisibility,
           icon: Icon(
@@ -820,12 +845,20 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(
-                    Icons.directions_bike,
-                    size: 64,
-                    color: Color(0xFF2878F0),
+                  Container(
+                    width: 96,
+                    height: 96,
+                    decoration: const BoxDecoration(
+                      color: AppColors.blueTint,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.directions_bike,
+                      size: 52,
+                      color: AppColors.blue,
+                    ),
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
                   Text(
                     _showLogin ? 'Welcome back' : 'Create account',
                     textAlign: TextAlign.center,
@@ -839,35 +872,23 @@ class _AuthScreenState extends State<AuthScreen> {
                         : 'Set up your BikeNav profile',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyLarge
-                        ?.copyWith(color: Colors.grey[700]),
+                        ?.copyWith(color: AppColors.muted),
                   ),
                   const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Colors.grey[200],
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Text('Sign in'),
-                            selected: _showLogin,
-                            onSelected: (_) =>
-                                setState(() => _showLogin = true),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Text('Create account'),
-                            selected: !_showLogin,
-                            onSelected: (_) =>
-                                setState(() => _showLogin = false),
-                          ),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('Sign in')),
+                        ButtonSegment(
+                          value: false,
+                          label: Text('Create account'),
                         ),
                       ],
+                      selected: {_showLogin},
+                      onSelectionChanged: (value) =>
+                          setState(() => _showLogin = value.first),
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -915,7 +936,6 @@ class _AuthScreenState extends State<AuthScreen> {
             decoration: const InputDecoration(
               labelText: 'Full name',
               prefixIcon: Icon(Icons.person_outline),
-              border: OutlineInputBorder(),
             ),
             validator: (value) => value == null || value.trim().isEmpty
                 ? 'Enter your name'
@@ -969,9 +989,6 @@ class MapScreen extends StatefulWidget {
 
 // Holds the map, route search, and active navigation state.
 class _MapScreenState extends State<MapScreen> {
-  static const _trainLineColor = Color(0xFF8E24AA);
-  static const _transferColor = Color(0xFFE65100);
-
   final MapController _mapController = MapController();
   final TextEditingController _originController = TextEditingController(
     text: 'Current location',
@@ -1011,6 +1028,12 @@ class _MapScreenState extends State<MapScreen> {
   bool _includeTrains = false;
   bool _routeUsesTrain = false;
   bool _showAllDirections = false;
+  bool _editingSearch = false;
+  bool _navPanelExpanded = false;
+  double _routeDistanceMeters = 0;
+  double _routeDurationSeconds = 0;
+  DateTime? _routeArrival;
+  double _heading = 0;
   DateTime? _lastRecalculation;
   List<CommunityPath> _communityPaths = const [];
 
@@ -1055,25 +1078,180 @@ class _MapScreenState extends State<MapScreen> {
   );
 
   // A route option chip. Changing it re-plans the trip, like Avoid ferries.
-  Widget _routePreferenceChip({
-    required IconData icon,
-    required String label,
-    required bool selected,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return FilterChip(
-      avatar: Icon(icon, size: 18),
-      label: Text(label),
-      selected: selected,
-      onSelected: _isNavigating || _isLoading
-          ? null
-          : (value) {
-              setState(() => onChanged(value));
-              if (_destinationController.text.trim().isNotEmpty) {
-                _planRoute();
-              }
-            },
+  int get _activeFilterCount => [
+    _avoidFerries,
+    _includeTrains,
+    _avoidBusyRoads,
+    _avoidHills,
+    _shortest,
+  ].where((on) => on).length;
+
+  String get _activeFilterSummary => [
+    if (_avoidFerries) 'No ferries',
+    if (_includeTrains) 'Trains',
+    if (_avoidBusyRoads) 'Quiet roads',
+    if (_avoidHills) 'Flat',
+    if (_shortest) 'Shortest',
+  ].join(' · ');
+
+  // Lets the rider change several filters, then re-plans once on Apply.
+  Future<void> _showFiltersSheet() async {
+    var ferries = _avoidFerries;
+    var trains = _includeTrains;
+    var busy = _avoidBusyRoads;
+    var hills = _avoidHills;
+    var shortest = _shortest;
+    final bike = _bikeProfile;
+
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          Widget option({
+            required IconData icon,
+            required String title,
+            required bool value,
+            required ValueChanged<bool> onChanged,
+            String? subtitle,
+          }) {
+            return SwitchListTile(
+              secondary: Icon(icon),
+              title: Text(title),
+              subtitle: subtitle == null ? null : Text(subtitle),
+              value: value,
+              onChanged: (v) => setSheetState(() => onChanged(v)),
+            );
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                    child: Text(
+                      'Route filters',
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text(
+                      bike == null
+                          ? 'No bike profile yet: routing for a '
+                                'standard city bike.'
+                          : 'Routing for ${bike.name}'
+                                ' (${bike.type}'
+                                '${bike.isElectric ? ', e-bike' : ''})',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ),
+                  option(
+                    icon: Icons.directions_boat,
+                    title: 'Avoid ferries',
+                    value: ferries,
+                    onChanged: (v) => ferries = v,
+                  ),
+                  option(
+                    icon: Icons.train,
+                    title: 'Include trains',
+                    subtitle: trains
+                        ? 'Uses the published MTA timetable, not live '
+                              'arrivals. Check service notices and bike rules.'
+                        : null,
+                    value: trains,
+                    onChanged: (v) => trains = v,
+                  ),
+                  option(
+                    icon: Icons.traffic,
+                    title: 'Avoid busy roads',
+                    value: busy,
+                    onChanged: (v) => busy = v,
+                  ),
+                  option(
+                    icon: Icons.landscape,
+                    title: 'Avoid hills',
+                    value: hills,
+                    onChanged: (v) => hills = v,
+                  ),
+                  option(
+                    icon: Icons.straighten,
+                    title: 'Shortest',
+                    subtitle: shortest
+                        ? 'Shortest ignores busy-road and hill preferences, '
+                              'and may not avoid ferries.'
+                        : null,
+                    value: shortest,
+                    onChanged: (v) => shortest = v,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => setSheetState(() {
+                            ferries = false;
+                            trains = false;
+                            busy = false;
+                            hills = false;
+                            shortest = false;
+                          }),
+                          child: const Text('Reset'),
+                        ),
+                        const Spacer(),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: const Text('Apply'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
+
+    if (apply != true || !mounted) return;
+
+    final trainsChanged = trains != _includeTrains;
+    final changed =
+        trainsChanged ||
+        ferries != _avoidFerries ||
+        busy != _avoidBusyRoads ||
+        hills != _avoidHills ||
+        shortest != _shortest;
+
+    setState(() {
+      _avoidFerries = ferries;
+      _includeTrains = trains;
+      _avoidBusyRoads = busy;
+      _avoidHills = hills;
+      _shortest = shortest;
+      if (trainsChanged) {
+        _routePoints = const [];
+        _routeSegments = const [];
+        _trainRouteLegs = const [];
+        _directions = const [];
+        _routeUsesTrain = false;
+        _trainRouteStations = const [];
+        _routeSummary = 'Search for a destination to plan your ride.';
+      }
+    });
+
+    if (changed && _destinationController.text.trim().isNotEmpty) {
+      _planRoute();
+    }
   }
 
   @override
@@ -1314,6 +1492,9 @@ class _MapScreenState extends State<MapScreen> {
         _trainRouteLegs = plannedRoute.trainLegs;
         _directions = plannedRoute.directions;
         _routeSummary = plannedRoute.summary;
+        _routeDistanceMeters = plannedRoute.distanceMeters;
+        _routeDurationSeconds = plannedRoute.durationSeconds;
+        _routeArrival = plannedRoute.arrival;
         _routeUsesTrain = plannedRoute.trainLegs.isNotEmpty;
         _trainRouteStations = plannedRoute.trainStations;
         _nextDirectionIndex = 0;
@@ -1321,6 +1502,7 @@ class _MapScreenState extends State<MapScreen> {
         _navigationMessage = message;
         _isLoading = false;
         _showNavigationPanel = true;
+        _editingSearch = false;
       });
 
       _mapController.move(
@@ -1352,6 +1534,24 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  // Waze-style camera: zoomed in, rotated so the direction of travel points up,
+  // with the rider shown in the lower part of the screen.
+  void _followRider(LatLng location, {double? heading}) {
+    if (heading != null && heading >= 0) _heading = heading;
+    const lookAheadMeters = 55.0;
+    final center = const Distance().offset(location, lookAheadMeters, _heading);
+    _mapController.moveAndRotate(center, 18, -_heading);
+  }
+
+  double _initialHeading(LatLng location) {
+    final target = _directions.isNotEmpty
+        ? _directions.first.endLocation
+        : (_routePoints.length > 1 ? _routePoints[1] : null);
+    if (target == null) return 0;
+    final bearing = const Distance().bearing(location, target);
+    return (bearing + 360) % 360;
+  }
+
   // Starts GPS updates and begins following the route currently on the map.
   Future<void> _startNavigation() async {
     if (_routePoints.isEmpty || _routeEnd == null) return;
@@ -1363,10 +1563,13 @@ class _MapScreenState extends State<MapScreen> {
       setState(() {
         _currentLocation = location;
         _isNavigating = true;
-        _navigationMessage = 'Following your location';
+        // Start with the compact panel; the rider can reopen the full list.
+        _showAllDirections = false;
+        _navigationMessage = '';
+        _navPanelExpanded = false;
         _nextDirectionIndex = 0;
       });
-      _mapController.move(location, 16);
+      _followRider(location, heading: _initialHeading(location));
       _positionSubscription =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -1403,8 +1606,11 @@ class _MapScreenState extends State<MapScreen> {
       _isNavigating = false;
       _isRecalculating = false;
       _navigationMessage = 'Navigation paused';
+      _navPanelExpanded = false;
+      _showAllDirections = false;
       _showNavigationPanel = false;
     });
+    _mapController.rotate(0);
   }
 
   // Updates the rider marker, distance to the next step, and off-route checks.
@@ -1413,7 +1619,12 @@ class _MapScreenState extends State<MapScreen> {
     final location = LatLng(position.latitude, position.longitude);
     _updateNextDirection(location);
     setState(() => _currentLocation = location);
-    _mapController.move(location, 16);
+    _followRider(
+      location,
+      heading: position.speed > 0.8 && position.heading >= 0
+          ? position.heading
+          : null,
+    );
 
     final now = DateTime.now();
     final lastRecalculation = _lastRecalculation;
@@ -1485,6 +1696,9 @@ class _MapScreenState extends State<MapScreen> {
         _trainRouteLegs = const [];
         _directions = result.directions;
         _routeSummary = result.summary;
+        _routeDistanceMeters = result.distanceMeters;
+        _routeDurationSeconds = result.durationSeconds;
+        _routeArrival = null;
         _routeUsesTrain = false;
         _trainRouteStations = const [];
         _nextDirectionIndex = 0;
@@ -1512,16 +1726,39 @@ class _MapScreenState extends State<MapScreen> {
       context: context,
       builder: (context) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(station.name, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
               Text(
-                'Lines: ${station.routes.isEmpty ? 'No scheduled service found' : station.routes.join(', ')}',
+                station.name,
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
+              const SizedBox(height: 8),
+              if (station.routes.isEmpty)
+                const Text('No scheduled service found')
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final route in station.routes)
+                      CircleAvatar(
+                        radius: 14,
+                        backgroundColor: AppColors.blue,
+                        child: Text(
+                          route,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               const SizedBox(height: 12),
               if (nextLeg == null)
                 Text('Trip ends here at ${station.name}; no onward departures.')
@@ -1535,7 +1772,7 @@ class _MapScreenState extends State<MapScreen> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(
-                      backgroundColor: const Color(0xFF2878F0),
+                      backgroundColor: AppColors.blue,
                       child: Text(
                         departure.route,
                         style: const TextStyle(
@@ -1553,7 +1790,7 @@ class _MapScreenState extends State<MapScreen> {
               const SizedBox(height: 4),
               const Text(
                 'Published schedule only; delays and service changes are not included.',
-                style: TextStyle(fontSize: 12, color: Colors.black54),
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
               ),
             ],
           ),
@@ -1583,6 +1820,22 @@ class _MapScreenState extends State<MapScreen> {
             activeInstruction!.endLocation!,
           )
         : null;
+    final progress = _isNavigating && _directions.isNotEmpty
+        ? TripProgress.compute(
+            stepMeters: [
+              for (final step in _directions)
+                step.trainLeg != null
+                    ? TripProgress.pathLength(step.trainLeg!.pathPoints)
+                    : step.distanceMeters,
+            ],
+            activeIndex: _nextDirectionIndex,
+            distanceToActive: distanceToNextStep,
+            now: DateTime.now(),
+            routeMeters: _routeDistanceMeters,
+            routeSeconds: _routeDurationSeconds,
+            scheduledArrival: _routeArrival,
+          )
+        : null;
     final markers = <Marker>[];
     if (_routeStart != null) {
       markers.add(
@@ -1592,7 +1845,7 @@ class _MapScreenState extends State<MapScreen> {
           height: 36,
           child: const Icon(
             Icons.trip_origin,
-            color: Color(0xFF168A65),
+            color: AppColors.green,
             size: 28,
           ),
         ),
@@ -1604,11 +1857,7 @@ class _MapScreenState extends State<MapScreen> {
           point: _routeEnd!,
           width: 40,
           height: 40,
-          child: const Icon(
-            Icons.location_on,
-            color: Color(0xFFDB4437),
-            size: 38,
-          ),
+          child: const Icon(Icons.location_on, color: AppColors.red, size: 38),
         ),
       );
     }
@@ -1617,6 +1866,10 @@ class _MapScreenState extends State<MapScreen> {
         final station = _trainRouteStations[index];
         final isBoarding = index == 0;
         final isExit = index == _trainRouteStations.length - 1;
+        // A transfer station is drawn in the color of the train you change to.
+        final transferColor = index < _trainRouteLegs.length
+            ? legColor(_trainRouteLegs, index)
+            : AppColors.blue;
         markers.add(
           Marker(
             point: station.point,
@@ -1627,25 +1880,33 @@ class _MapScreenState extends State<MapScreen> {
                 station,
                 _nextTrainLegFrom(station.id),
               ),
-              child: isBoarding || isExit
+              child: isBoarding
                   ? Icon(
-                      isBoarding ? Icons.train : Icons.location_on,
-                      color: _trainLineColor,
-                      size: isExit ? 30 : 26,
+                      Icons.train,
+                      color: _trainRouteLegs.isEmpty
+                          ? AppColors.blue
+                          : legColor(_trainRouteLegs, 0),
+                      size: 28,
+                    )
+                  : isExit
+                  ? const Icon(
+                      Icons.location_on,
+                      color: AppColors.blue,
+                      size: 32,
                     )
                   : Container(
                       margin: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
-                        color: _transferColor,
+                        color: transferColor,
                         shape: BoxShape.circle,
                         border: Border.all(color: Colors.white, width: 2),
                         boxShadow: const [
                           BoxShadow(color: Colors.black38, blurRadius: 4),
                         ],
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.transfer_within_a_station,
-                        color: Colors.white,
+                        color: textColorOn(transferColor),
                         size: 21,
                       ),
                     ),
@@ -1658,18 +1919,43 @@ class _MapScreenState extends State<MapScreen> {
       markers.add(
         Marker(
           point: _currentLocation!,
-          width: 24,
-          height: 24,
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF4285F4),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 5),
-              boxShadow: const [
-                BoxShadow(color: Colors.black26, blurRadius: 4),
-              ],
-            ),
-          ),
+          width: _isNavigating ? 48 : 24,
+          height: _isNavigating ? 48 : 24,
+          rotate: true,
+          child: _isNavigating
+              ? Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.blue,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 3),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.blue.withValues(alpha: 0.35),
+                        blurRadius: 12,
+                        spreadRadius: 4,
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.navigation,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                )
+              : Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.blue,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 4),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.blue.withValues(alpha: 0.35),
+                        blurRadius: 10,
+                        spreadRadius: 6,
+                      ),
+                    ],
+                  ),
+                ),
         ),
       );
     }
@@ -1677,16 +1963,17 @@ class _MapScreenState extends State<MapScreen> {
     final communityLines = <Polyline>[
       for (final path in _communityPaths)
         if (path.points.length > 1 &&
-            (path.isVerified ||
-                (path.isPending && path.submittedByMe)))
+            (path.isVerified || (path.isPending && path.submittedByMe)))
           Polyline(
             points: path.polyline,
             strokeWidth: 4,
-            color: path.isVerified
-                ? const Color(0xFF168A65)
-                : const Color(0xFFF29900),
+            color: path.isVerified ? AppColors.green : AppColors.amber,
           ),
     ];
+
+    final hasRoutePanel = _showNavigationPanel && _routePoints.isNotEmpty;
+    final panelVisible = hasRoutePanel && !_editingSearch;
+    final searchVisible = !_isNavigating && !panelVisible;
 
     return Scaffold(
       body: Stack(
@@ -1699,7 +1986,15 @@ class _MapScreenState extends State<MapScreen> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: cartoApikey.isEmpty
+                    ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+                    : Theme.of(context).brightness == Brightness.dark
+                    ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=$cartoApikey'
+                    : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=$cartoApikey',
+                subdomains: cartoApikey.isEmpty
+                    ? const <String>[]
+                    : const ['a', 'b', 'c', 'd'],
+                retinaMode: RetinaMode.isHighDensity(context),
                 userAgentPackageName: 'com.example.bike_nav',
               ),
               if (_routePoints.isNotEmpty)
@@ -1709,8 +2004,19 @@ class _MapScreenState extends State<MapScreen> {
                       if (segment.length > 1)
                         Polyline(
                           points: segment,
+                          strokeWidth: 9,
+                          color: Colors.white,
+                          strokeJoin: StrokeJoin.round,
+                          strokeCap: StrokeCap.round,
+                        ),
+                    for (var i = 0; i < _routeSegments.length; i++)
+                      if (_routeSegments[i].length > 1)
+                        Polyline(
+                          points: _routeSegments[i],
                           strokeWidth: 6,
-                          color: const Color(0xFF4285F4),
+                          color: AppColors.blue,
+                          strokeJoin: StrokeJoin.round,
+                          strokeCap: StrokeCap.round,
                         ),
                   ],
                 ),
@@ -1721,8 +2027,19 @@ class _MapScreenState extends State<MapScreen> {
                       if (_trainRouteLegs[index].pathPoints.length > 1)
                         Polyline(
                           points: _trainRouteLegs[index].pathPoints,
+                          strokeWidth: 11,
+                          color: Colors.white,
+                          strokeJoin: StrokeJoin.round,
+                          strokeCap: StrokeCap.round,
+                        ),
+                    for (var index = 0; index < _trainRouteLegs.length; index++)
+                      if (_trainRouteLegs[index].pathPoints.length > 1)
+                        Polyline(
+                          points: _trainRouteLegs[index].pathPoints,
                           strokeWidth: 7,
-                          color: index == 0 ? _trainLineColor : _transferColor,
+                          color: legColor(_trainRouteLegs, index),
+                          strokeJoin: StrokeJoin.round,
+                          strokeCap: StrokeCap.round,
                         ),
                   ],
                 ),
@@ -1731,588 +2048,663 @@ class _MapScreenState extends State<MapScreen> {
               if (markers.isNotEmpty) MarkerLayer(markers: markers),
             ],
           ),
-          if (!_isNavigating)
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Material(
-                  elevation: 5,
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 4, 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.directions_bike,
-                              color: Color(0xFF4285F4),
+          if (searchVisible)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _locationButton(),
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      child: Material(
+                        elevation: 6,
+                        shadowColor: Colors.black45,
+                        color: Theme.of(context).colorScheme.surface,
+                        borderRadius: BorderRadius.circular(24),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 8, 10),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight:
+                                  MediaQuery.sizeOf(context).height * 0.55,
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'BikeNav',
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            Text(
-                              widget.userEmail.split('@').first,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            PopupMenuButton<String>(
-                              tooltip: 'Account',
-                              onSelected: (action) async {
-                                if (action == 'add_path') {
-                                  await Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => AddPathScreen(
-                                        userEmail: widget.userEmail,
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 4,
+                                    margin: const EdgeInsets.only(
+                                      top: 6,
+                                      bottom: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.outline,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  ),
+                                  if (hasRoutePanel)
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextButton.icon(
+                                        onPressed: () => setState(() {
+                                          _editingSearch = false;
+                                          _originSuggestions = const [];
+                                          _destinationSuggestions = const [];
+                                          FocusScope.of(context).unfocus();
+                                        }),
+                                        icon: const Icon(Icons.arrow_back),
+                                        label: const Text('Back to route'),
                                       ),
                                     ),
-                                  );
-                                  _loadCommunityPaths();
-                                  return;
-                                }
-                                if (action == 'community_paths') {
-                                  await Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => CommunityPathsScreen(
-                                        userEmail: widget.userEmail,
-                                        near: _currentLocation,
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.trip_origin,
+                                        color: AppColors.green,
+                                        size: 20,
                                       ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _originController,
+                                          textInputAction: TextInputAction.next,
+                                          onChanged: (value) => _searchPlaces(
+                                            value,
+                                            isOrigin: true,
+                                          ),
+                                          decoration: const InputDecoration(
+                                            hintText: 'Starting point',
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            isDense: true,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (_originSuggestions.isNotEmpty)
+                                    _buildSuggestionList(
+                                      _originSuggestions,
+                                      isOrigin: true,
                                     ),
-                                  );
-                                  _loadCommunityPaths();
-                                  return;
-                                }
-                                if (action == 'bike_profile') {
-                                  await Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => BikeProfileScreen(
-                                        userEmail: widget.userEmail,
+                                  const Divider(height: 1, indent: 30),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.location_on,
+                                        color: AppColors.red,
+                                        size: 22,
                                       ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _destinationController,
+                                          textInputAction:
+                                              TextInputAction.search,
+                                          onChanged: (value) => _searchPlaces(
+                                            value,
+                                            isOrigin: false,
+                                          ),
+                                          onSubmitted: (_) => _planRoute(),
+                                          decoration: const InputDecoration(
+                                            hintText: 'Where to?',
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            isDense: true,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Plan bike route',
+                                        onPressed: _isLoading
+                                            ? null
+                                            : _planRoute,
+                                        icon: _isLoading
+                                            ? const SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(Icons.search),
+                                      ),
+                                    ],
+                                  ),
+                                  if (_destinationSuggestions.isNotEmpty)
+                                    _buildSuggestionList(
+                                      _destinationSuggestions,
+                                      isOrigin: false,
                                     ),
-                                  );
-                                  await _loadBikeProfile();
-                                  return;
-                                }
-                                final navigator = Navigator.of(context);
-                                await AuthService.signOut();
-                                if (!mounted) return;
-                                navigator.pushAndRemoveUntil(
-                                  MaterialPageRoute(
-                                    builder: (_) => const AuthScreen(),
+                                  const Divider(height: 1),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Row(
+                                      spacing: 10,
+                                      children: [
+                                        ActionChip(
+                                          avatar: const Icon(
+                                            Icons.tune,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            _activeFilterCount == 0
+                                                ? 'Filters'
+                                                : 'Filters · $_activeFilterCount',
+                                          ),
+                                          backgroundColor:
+                                              _activeFilterCount == 0
+                                              ? null
+                                              : AppColors.blueTint,
+                                          onPressed: _isNavigating || _isLoading
+                                              ? null
+                                              : _showFiltersSheet,
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            _isLoadingMta
+                                                ? 'Downloading MTA schedule (about 20 MB)...'
+                                                : _activeFilterSummary,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  (route) => false,
-                                );
-                              },
-                              itemBuilder: (context) => const [
-                                PopupMenuItem(
-                                  value: 'add_path',
-                                  child: ListTile(
-                                    leading: Icon(Icons.add_road),
-                                    title: Text('Add Path'),
-                                    contentPadding: EdgeInsets.zero,
-                                  ),
-                                ),
-                                PopupMenuItem(
-                                  value: 'community_paths',
-                                  child: ListTile(
-                                    leading: Icon(Icons.route),
-                                    title: Text('Community paths'),
-                                    contentPadding: EdgeInsets.zero,
-                                  ),
-                                ),
-                                PopupMenuItem(
-                                  value: 'bike_profile',
-                                  child: ListTile(
-                                    leading: Icon(Icons.pedal_bike),
-                                    title: Text('Bike profile'),
-                                    contentPadding: EdgeInsets.zero,
-                                  ),
-                                ),
-                                PopupMenuItem(
-                                  value: 'log_out',
-                                  child: ListTile(
-                                    leading: Icon(Icons.logout),
-                                    title: Text('Log out'),
-                                    contentPadding: EdgeInsets.zero,
-                                  ),
-                                ),
-                              ],
-                              icon: const Icon(Icons.account_circle_outlined),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 1),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.trip_origin,
-                              color: Color(0xFF168A65),
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _originController,
-                                textInputAction: TextInputAction.next,
-                                onChanged: (value) =>
-                                    _searchPlaces(value, isOrigin: true),
-                                decoration: const InputDecoration(
-                                  hintText: 'Starting point',
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Use current location',
-                              onPressed: _useCurrentLocation,
-                              icon: const Icon(Icons.my_location),
-                            ),
-                          ],
-                        ),
-                        if (_originSuggestions.isNotEmpty)
-                          _buildSuggestionList(
-                            _originSuggestions,
-                            isOrigin: true,
-                          ),
-                        const Divider(height: 1, indent: 30),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.location_on,
-                              color: Color(0xFFDB4437),
-                              size: 22,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _destinationController,
-                                textInputAction: TextInputAction.search,
-                                onChanged: (value) =>
-                                    _searchPlaces(value, isOrigin: false),
-                                onSubmitted: (_) => _planRoute(),
-                                decoration: const InputDecoration(
-                                  hintText: 'Where to?',
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Plan bike route',
-                              onPressed: _isLoading ? null : _planRoute,
-                              icon: _isLoading
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.search),
-                            ),
-                          ],
-                        ),
-                        if (_destinationSuggestions.isNotEmpty)
-                          _buildSuggestionList(
-                            _destinationSuggestions,
-                            isOrigin: false,
-                          ),
-                        const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              FilterChip(
-                                avatar: const Icon(
-                                  Icons.directions_boat,
-                                  size: 18,
-                                ),
-                                label: const Text('Avoid ferries'),
-                                selected: _avoidFerries,
-                                onSelected: _isNavigating || _isLoading
-                                    ? null
-                                    : (value) {
-                                        setState(() => _avoidFerries = value);
-                                        if (_destinationController.text
-                                            .trim()
-                                            .isNotEmpty) {
-                                          _planRoute();
-                                        }
-                                      },
-                              ),
-                              FilterChip(
-                                avatar: const Icon(Icons.train, size: 18),
-                                label: Text(
-                                  _includeTrains
-                                      ? 'Include trains'
-                                      : 'No trains',
-                                ),
-                                selected: _includeTrains,
-                                onSelected: _isNavigating || _isLoading
-                                    ? null
-                                    : (value) {
-                                        setState(() {
-                                          _includeTrains = value;
-                                          _routePoints = const [];
-                                          _routeSegments = const [];
-                                          _trainRouteLegs = const [];
-                                          _directions = const [];
-                                          _routeUsesTrain = false;
-                                          _trainRouteStations = const [];
-                                          _routeSummary = 'Search for a destination to plan your ride.';
-                                        });
-                                        final hasDestination =
-                                            _destinationController.text
-                                                .trim()
-                                                .isNotEmpty;
-                                        if (hasDestination) {
-                                          _planRoute();
-                                        }
-                                      },
-                              ),
-                              _routePreferenceChip(
-                                icon: Icons.traffic,
-                                label: 'Avoid busy roads',
-                                selected: _avoidBusyRoads,
-                                onChanged: (value) => _avoidBusyRoads = value,
-                              ),
-                              _routePreferenceChip(
-                                icon: Icons.landscape,
-                                label: 'Avoid hills',
-                                selected: _avoidHills,
-                                onChanged: (value) => _avoidHills = value,
-                              ),
-                              _routePreferenceChip(
-                                icon: Icons.straighten,
-                                label: 'Shortest',
-                                selected: _shortest,
-                                onChanged: (value) => _shortest = value,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_shortest)
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(8, 2, 8, 0),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Shortest ignores busy-road and hill '
-                                'preferences, and may not avoid ferries.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ),
-                          ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              _bikeProfile == null
-                                  ? 'No bike profile yet: routing for a '
-                                        'standard city bike.'
-                                  : 'Routing for ${_bikeProfile!.name}'
-                                        ' (${_bikeProfile!.type}'
-                                        '${_bikeProfile!.isElectric ? ', e-bike' : ''})',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.black54,
+                                ],
                               ),
                             ),
                           ),
                         ),
-                        if (_includeTrains) ...[
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(8, 0, 8, 6),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Uses the published MTA timetable, not live arrivals. '
-                                'Check service notices and bike rules.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (_isLoadingMta)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                'Downloading MTA schedule (about 20 MB)...',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ],
+                      ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+          if (_isNavigating && activeInstruction != null)
+            Positioned(
+              top: 0,
+              left: 12,
+              right: 12,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _buildNavigationBanner(
+                    activeInstruction,
+                    distanceToNextStep,
                   ),
                 ),
               ),
             ),
           Positioned(
-            right: 16,
-            bottom: _showNavigationPanel ? 230 : 16,
-            child: FloatingActionButton.small(
-              heroTag: 'current-location',
-              tooltip: 'Center on current location',
-              backgroundColor: Colors.white,
-              foregroundColor: const Color(0xFF343A40),
-              onPressed: _useCurrentLocation,
-              child: const Icon(Icons.my_location),
+            top: 0,
+            left: 12,
+            child: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(top: _isNavigating ? 124 : 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface
+                        .withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Map data: OpenStreetMap contributors, CARTO',
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: AppColors.muted, fontSize: 10),
+                  ),
+                ),
+              ),
             ),
           ),
-          if (_showNavigationPanel && _routePoints.isNotEmpty)
+          Positioned(
+            top: 0,
+            right: 12,
+            child: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(top: _isNavigating ? 124 : 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: 10,
+                  children: [
+                    if (!_isNavigating)
+                      Material(
+                        elevation: 4,
+                        shape: const CircleBorder(),
+                        color: Theme.of(context).colorScheme.surface,
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: PopupMenuButton<String>(
+                            tooltip: 'Account',
+                            offset: const Offset(0, 44),
+                            onSelected: (action) async {
+                              if (action == 'add_path') {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => AddPathScreen(
+                                      userEmail: widget.userEmail,
+                                    ),
+                                  ),
+                                );
+                                _loadCommunityPaths();
+                                return;
+                              }
+                              if (action == 'community_paths') {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => CommunityPathsScreen(
+                                      userEmail: widget.userEmail,
+                                      near: _currentLocation,
+                                    ),
+                                  ),
+                                );
+                                _loadCommunityPaths();
+                                return;
+                              }
+                              if (action == 'bike_profile') {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => BikeProfileScreen(
+                                      userEmail: widget.userEmail,
+                                    ),
+                                  ),
+                                );
+                                await _loadBikeProfile();
+                                return;
+                              }
+                              final navigator = Navigator.of(context);
+                              await AuthService.signOut();
+                              if (!mounted) return;
+                              navigator.pushAndRemoveUntil(
+                                MaterialPageRoute(
+                                  builder: (_) => const AuthScreen(),
+                                ),
+                                (route) => false,
+                              );
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(
+                                value: 'add_path',
+                                child: ListTile(
+                                  leading: Icon(Icons.add_road),
+                                  title: Text('Add Path'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'community_paths',
+                                child: ListTile(
+                                  leading: Icon(Icons.route),
+                                  title: Text('Community paths'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'bike_profile',
+                                child: ListTile(
+                                  leading: Icon(Icons.pedal_bike),
+                                  title: Text('Bike profile'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'log_out',
+                                child: ListTile(
+                                  leading: Icon(Icons.logout),
+                                  title: Text('Log out'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                            ],
+                            child: Center(
+                              child: CircleAvatar(
+                                radius: 18,
+                                backgroundColor: AppColors.blue,
+                                child: Text(
+                                  widget.userEmail.isEmpty
+                                      ? '?'
+                                      : widget.userEmail[0].toUpperCase(),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (!searchVisible && !panelVisible)
+            Positioned(
+              right: 0,
+              left: 0,
+              bottom: 0,
+              child: SafeArea(top: false, child: _locationButton()),
+            ),
+          if (panelVisible)
             Positioned(
               left: 0,
               right: 0,
               bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxHeight: _showAllDirections
-                        ? MediaQuery.sizeOf(context).height * 0.65
-                        : 220,
-                  ),
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(18),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black26,
-                        blurRadius: 12,
-                        offset: Offset(0, -3),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _locationButton(),
+                  SafeArea(
+                    top: false,
+                    child: Container(
+                      constraints: BoxConstraints(
+                        maxHeight: _showAllDirections
+                            ? MediaQuery.sizeOf(context).height * 0.65
+                            : 300,
                       ),
-                    ],
-                  ),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Center(
-                          child: Container(
-                            width: 34,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: Colors.black26,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surface,
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(28),
                         ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.directions_bike,
-                              color: Color(0xFF4285F4),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _routeSummary,
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (_trainRouteLegs.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 16,
-                            runSpacing: 4,
-                            children: [
-                              _buildRouteLegendItem(
-                                color: const Color(0xFF4285F4),
-                                label: 'Bike route',
-                              ),
-                              _buildRouteLegendItem(
-                                color: _trainLineColor,
-                                label: 'Train route',
-                              ),
-                              if (_trainRouteLegs.length > 1)
-                                _buildRouteLegendItem(
-                                  color: _transferColor,
-                                  label: 'After transfer',
-                                ),
-                            ],
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black26,
+                            blurRadius: 12,
+                            offset: Offset(0, -3),
                           ),
                         ],
-                        if (_navigationMessage.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              _navigationMessage,
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(
-                                    color: _isRecalculating
-                                        ? const Color(0xFFB05A00)
-                                        : Colors.black54,
-                                  ),
-                            ),
-                          ),
-                        ],
-                        if (_isNavigating && activeInstruction != null) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEAF1FF),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _isNavigating
+                                ? () => setState(() {
+                                    _navPanelExpanded = !_navPanelExpanded;
+                                    if (!_navPanelExpanded) {
+                                      _showAllDirections = false;
+                                    }
+                                  })
+                                : null,
+                            onVerticalDragEnd: _isNavigating
+                                ? (details) {
+                                    final velocity =
+                                        details.primaryVelocity ?? 0;
+                                    if (velocity < -300) {
+                                      setState(() => _navPanelExpanded = true);
+                                    } else if (velocity > 300) {
+                                      setState(() {
+                                        _navPanelExpanded = false;
+                                        _showAllDirections = false;
+                                      });
+                                    }
+                                  }
+                                : null,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(
-                                  Icons.turn_right,
-                                  color: Color(0xFF1A73E8),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        activeInstruction.text,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      if (distanceToNextStep != null)
-                                        Text(
-                                          'Next step in ${RouteService.formatDistance(distanceToNextStep)}',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
-                                        ),
-                                    ],
+                                Center(
+                                  child: Container(
+                                    width: 34,
+                                    height: 4,
+                                    margin: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.outline,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
                                   ),
                                 ),
+                                if (progress != null) ...[
+                                  const SizedBox(height: 10),
+                                  _buildNavStats(progress),
+                                  const SizedBox(height: 6),
+                                ],
                               ],
                             ),
                           ),
-                        ],
-                        if (_routePoints.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: _isNavigating
-                                  ? _stopNavigation
-                                  : _startNavigation,
-                              icon: Icon(
-                                _isNavigating ? Icons.stop : Icons.navigation,
+                          const SizedBox(height: 6),
+                          if (!_isNavigating)
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.directions_bike,
+                                  color: AppColors.blue,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _summaryParts.first,
+                                    maxLines: _trainRouteLegs.isNotEmpty
+                                        ? 2
+                                        : null,
+                                    overflow: _trainRouteLegs.isNotEmpty
+                                        ? TextOverflow.ellipsis
+                                        : null,
+                                    style:
+                                        (_trainRouteLegs.isNotEmpty
+                                                ? Theme.of(context)
+                                                      .textTheme
+                                                      .titleMedium
+                                                : Theme.of(context)
+                                                      .textTheme
+                                                      .titleLarge)
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                  ),
+                                ),
+                                if (!_isNavigating)
+                                  IconButton(
+                                    tooltip: 'Edit search',
+                                    onPressed: () =>
+                                        setState(() => _editingSearch = true),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                              ],
+                            ),
+                          if (_routePoints.isNotEmpty &&
+                              (!_isNavigating || _navPanelExpanded)) ...[
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _isNavigating
+                                    ? _stopNavigation
+                                    : _startNavigation,
+                                icon: Icon(
+                                  _isNavigating ? Icons.stop : Icons.navigation,
+                                ),
+                                label: Text(
+                                  _isNavigating
+                                      ? 'Stop navigation'
+                                      : 'Start navigation',
+                                ),
                               ),
-                              label: Text(
-                                _isNavigating
-                                    ? 'Stop navigation'
-                                    : 'Start navigation',
+                            ),
+                          ],
+                          Flexible(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (!_isNavigating &&
+                                      _summaryParts.length > 1) ...[
+                                    const SizedBox(height: 6),
+                                    for (final part in _summaryParts.skip(1))
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 2,
+                                        ),
+                                        child: Text(
+                                          part,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: AppColors.muted,
+                                              ),
+                                        ),
+                                      ),
+                                  ],
+                                  if (_trainRouteLegs.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    RouteLegend(legs: _trainRouteLegs),
+                                  ],
+                                  if (_navigationMessage.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        _navigationMessage,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(color: AppColors.muted),
+                                      ),
+                                    ),
+                                  ],
+                                  if (_directions.isNotEmpty &&
+                                      (!_isNavigating ||
+                                          _navPanelExpanded)) ...[
+                                    const SizedBox(height: 8),
+                                    if (_isNavigating
+                                        ? _directions.length -
+                                                  _nextDirectionIndex >
+                                              0
+                                        : _directions.length -
+                                                  _nextDirectionIndex >
+                                              4)
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TextButton.icon(
+                                          onPressed: () => setState(
+                                            () => _showAllDirections =
+                                                !_showAllDirections,
+                                          ),
+                                          icon: Icon(
+                                            _showAllDirections
+                                                ? Icons.expand_less
+                                                : Icons.expand_more,
+                                          ),
+                                          label: Text(
+                                            _showAllDirections
+                                                ? 'Show fewer directions'
+                                                : 'Show all ${_directions.length - _nextDirectionIndex} directions',
+                                          ),
+                                        ),
+                                      ),
+                                    for (
+                                      var index = _nextDirectionIndex;
+                                      index < _directions.length &&
+                                          (_showAllDirections ||
+                                              (!_isNavigating &&
+                                                  index <
+                                                      _nextDirectionIndex + 4));
+                                      index++
+                                    )
+                                      if (_directions[index].trainLeg
+                                          case final trainLeg?)
+                                        TrainDirectionTile(
+                                          leg: trainLeg,
+                                          previousLeg: index > 0
+                                              ? _directions[index - 1].trainLeg
+                                              : null,
+                                          color: legColor(
+                                            _trainRouteLegs,
+                                            math.max(
+                                              0,
+                                              _trainRouteLegs.indexOf(trainLeg),
+                                            ),
+                                          ),
+                                          highlighted:
+                                              index == _nextDirectionIndex,
+                                        )
+                                      else
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 5,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                index == _nextDirectionIndex
+                                                    ? Icons.arrow_forward
+                                                    : Icons.turn_right,
+                                                size: 17,
+                                                color:
+                                                    index == _nextDirectionIndex
+                                                    ? AppColors.blue
+                                                    : AppColors.muted,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  _directions[index].text,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontWeight:
+                                                        index ==
+                                                            _nextDirectionIndex
+                                                        ? FontWeight.w600
+                                                        : FontWeight.normal,
+                                                  ),
+                                                ),
+                                              ),
+                                              Text(
+                                                RouteService.formatDistance(
+                                                  _directions[index]
+                                                      .distanceMeters,
+                                                ),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelSmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),
                         ],
-                        if (_directions.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          if (_directions.length - _nextDirectionIndex > 4)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: () => setState(
-                                  () =>
-                                      _showAllDirections = !_showAllDirections,
-                                ),
-                                icon: Icon(
-                                  _showAllDirections
-                                      ? Icons.expand_less
-                                      : Icons.expand_more,
-                                ),
-                                label: Text(
-                                  _showAllDirections
-                                      ? 'Show fewer directions'
-                                      : 'Show all ${_directions.length - _nextDirectionIndex} directions',
-                                ),
-                              ),
-                            ),
-                          for (
-                            var index = _nextDirectionIndex;
-                            index < _directions.length &&
-                                (_showAllDirections ||
-                                    index < _nextDirectionIndex + 4);
-                            index++
-                          )
-                            Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    index == _nextDirectionIndex
-                                        ? Icons.arrow_forward
-                                        : Icons.turn_right,
-                                    size: 17,
-                                    color: index == _nextDirectionIndex
-                                        ? const Color(0xFF1A73E8)
-                                        : Colors.black54,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _directions[index].text,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: index == _nextDirectionIndex
-                                            ? FontWeight.w600
-                                            : FontWeight.normal,
-                                      ),
-                                    ),
-                                  ),
-                                  Text(
-                                    RouteService.formatDistance(
-                                      _directions[index].distanceMeters,
-                                    ),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                        const SizedBox(height: 10),
-                        Text(
-                          'Map data: OpenStreetMap contributors',
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(color: Colors.black54),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
         ],
@@ -2320,21 +2712,139 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildRouteLegendItem({required Color color, required String label}) {
+  // Train routes have a long summary: the first part is the headline and the
+  // rest is shown as smaller detail lines. Other routes stay one line.
+  List<String> get _summaryParts {
+    if (_trainRouteLegs.isEmpty) return [_routeSummary];
+    final parts = _routeSummary
+        .split(' · ')
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? [_routeSummary] : parts;
+  }
+
+  // Arrival time, time left and distance left, for the quiet navigation bar.
+  Widget _buildNavStats(TripProgress progress) {
+    Widget stat(String value, String label) => Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+
     return Row(
-      mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 20,
-          height: 4,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(2),
+        stat(RouteService.formatTime(progress.arrival), 'arrival'),
+        stat(RouteService.formatDuration(progress.remainingSeconds), 'left'),
+        stat(RouteService.formatDistance(progress.remainingMeters), 'to go'),
+      ],
+    );
+  }
+
+  // Sits right above whichever bottom card is showing, so it moves with it.
+  Widget _locationButton() {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12, bottom: 10),
+        child: Material(
+          elevation: 4,
+          shape: const CircleBorder(),
+          color: Theme.of(context).colorScheme.surface,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: 'Center on current location',
+              color: AppColors.blue,
+              onPressed: () {
+                // While navigating, re-center the follow view instead of
+                // resetting the start field and zooming out.
+                final location = _currentLocation;
+                if (_isNavigating && location != null) {
+                  _followRider(location);
+                } else {
+                  _useCurrentLocation();
+                }
+              },
+              icon: const Icon(Icons.my_location),
+            ),
           ),
         ),
-        const SizedBox(width: 6),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
-      ],
+      ),
+    );
+  }
+
+  IconData _turnIcon(String text) {
+    final t = text.toLowerCase();
+    if (t.contains('u-turn')) return Icons.u_turn_left;
+    if (t.contains('roundabout')) return Icons.roundabout_right;
+    if (t.contains('sharp left')) return Icons.turn_sharp_left;
+    if (t.contains('sharp right')) return Icons.turn_sharp_right;
+    if (t.contains('slight left')) return Icons.turn_slight_left;
+    if (t.contains('slight right')) return Icons.turn_slight_right;
+    if (t.contains('left')) return Icons.turn_left;
+    if (t.contains('right')) return Icons.turn_right;
+    if (t.contains('arrive') || t.contains('destination')) return Icons.flag;
+    return Icons.straight;
+  }
+
+  Widget _buildNavigationBanner(
+    RouteInstruction instruction,
+    double? distanceToNextStep,
+  ) {
+    final distance = distanceToNextStep ?? instruction.distanceMeters;
+    return Material(
+      elevation: 8,
+      shadowColor: Colors.black54,
+      color: AppColors.blue,
+      borderRadius: BorderRadius.circular(24),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Row(
+          children: [
+            Icon(_turnIcon(instruction.text), color: Colors.white, size: 48),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    RouteService.formatDistance(distance),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    instruction.text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2665,7 +3175,6 @@ class RouteService {
       );
     }
     final bikeDistance = toBoarding.distanceMeters + fromExit.distanceMeters;
-    final bikeDuration = toBoarding.durationSeconds + fromExit.durationSeconds;
     final trainJourney = mtaData.findJourney(
       startStationId: boardingStation.id,
       endStationId: exitStation.id,
@@ -2706,33 +3215,34 @@ class RouteService {
           distanceMeters: 0,
           beginLocation: from?.point,
           endLocation: to?.point,
+          trainLeg: leg,
         ),
       );
     }
-    final scheduledDuration =
-        trainJourney.last.arrival
-            .difference(DateTime.now())
-            .inSeconds
-            .toDouble() +
-        fromExit.durationSeconds;
+    final tripSummary = TrainTripSummary.build(
+      now: DateTime.now(),
+      legs: trainJourney,
+      bikeToStationSeconds: toBoarding.durationSeconds,
+      bikeFromStationSeconds: fromExit.durationSeconds,
+      bikeDistanceText: formatDistance(bikeDistance),
+      boardingName: boardingStation.name,
+      exitName: exitStation.name,
+    );
 
     return RouteResult(
       points: [...toBoarding.points, ...fromExit.points],
       segments: [toBoarding.points, fromExit.points],
       trainLegs: trainJourney,
       trainStations: trainStations,
-      summary:
-          '${formatDistance(bikeDistance)} by bike, about '
-          '${formatDuration(bikeDuration)} biking · MTA ${trainJourney.map((leg) => leg.route).join(' → ')} '
-          'from ${boardingStation.name} to ${exitStation.name} · '
-          'scheduled arrival ${formatTime(trainJourney.last.arrival)}',
+      summary: tripSummary.text,
       directions: [
         ...boardingDirections,
         ...journeyDirections,
         ...fromExit.directions,
       ],
       distanceMeters: bikeDistance,
-      durationSeconds: math.max(bikeDuration, scheduledDuration),
+      durationSeconds: tripSummary.totalSeconds,
+      arrival: tripSummary.arrival,
       notice: toBoarding.notice ?? fromExit.notice,
     );
   }
@@ -2906,10 +3416,7 @@ class RouteService {
     );
   }
 
-  static String formatDistance(double meters) {
-    if (meters < 1000) return '${meters.round()} m';
-    return '${(meters / 1000).toStringAsFixed(1)} km';
-  }
+  static String formatDistance(double meters) => formatMiles(meters);
 
   static String formatDuration(double seconds) {
     final minutes = (seconds / 60).round();
@@ -2928,11 +3435,15 @@ class RouteInstruction {
   final LatLng? beginLocation;
   final LatLng? endLocation;
 
+  /// Set when this step is a train ride, so the UI can show its stops.
+  final MtaTrainLeg? trainLeg;
+
   const RouteInstruction({
     required this.text,
     required this.distanceMeters,
     this.beginLocation,
     this.endLocation,
+    this.trainLeg,
   });
 }
 
@@ -2946,6 +3457,9 @@ class RouteResult {
   final double distanceMeters;
   final double durationSeconds;
 
+  /// Scheduled arrival at the destination, for trips that use a train.
+  final DateTime? arrival;
+
   const RouteResult({
     required this.points,
     required this.summary,
@@ -2956,6 +3470,7 @@ class RouteResult {
     this.trainLegs = const [],
     this.trainStations = const [],
     this.notice,
+    this.arrival,
   });
 
   /// A note for the rider about how this route was chosen, if any.
@@ -2971,6 +3486,7 @@ class RouteResult {
     trainLegs: trainLegs,
     trainStations: trainStations,
     notice: notice,
+    arrival: arrival,
   );
 }
 

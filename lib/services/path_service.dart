@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 
 import '../api_client.dart';
+import 'distance_format.dart';
 
 // One recorded GPS fix. Time and accuracy are only known while recording;
 // paths loaded from the backend have neither.
@@ -374,8 +375,5 @@ class PathService {
     return candidates;
   }
 
-  static String formatLength(double meters) {
-    if (meters < 1000) return '${meters.round()} m';
-    return '${(meters / 1000).toStringAsFixed(1)} km';
-  }
+  static String formatLength(double meters) => formatMiles(meters);
 }

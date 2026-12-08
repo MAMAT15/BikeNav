@@ -22,11 +22,7 @@ class FakeBackend {
     : bikeProfiles = bikeProfile == null
           ? []
           : [
-              {
-                'id': 1,
-                ...bikeProfile,
-                'isActive': true,
-              },
+              {'id': 1, ...bikeProfile, 'isActive': true},
             ];
 
   MockClient get client => MockClient((request) async {
@@ -54,20 +50,15 @@ class FakeBackend {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       savedProfile = body;
 
-      final newBike = {
-        'id': 1,
-        ...body,
-        'isActive': bikeProfiles.isEmpty,
-      };
+      final newBike = {'id': 1, ...body, 'isActive': bikeProfiles.isEmpty};
 
       bikeProfiles.add(newBike);
 
       return http.Response(jsonEncode(newBike), 201);
     }
 
-    final updateMatch = RegExp(
-      r'^/account/bike-profiles/(\d+)$',
-    ).firstMatch(request.url.path);
+    final updateMatch = RegExp(r'^/account/bike-profiles/(\d+)$')
+        .firstMatch(request.url.path);
 
     if (request.method == 'PUT' && updateMatch != null) {
       final id = int.parse(updateMatch.group(1)!);
@@ -83,10 +74,7 @@ class FakeBackend {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       savedProfile = body;
 
-      bikeProfiles[index] = {
-        ...bikeProfiles[index],
-        ...body,
-      };
+      bikeProfiles[index] = {...bikeProfiles[index], ...body};
 
       return http.Response(jsonEncode(bikeProfiles[index]), 200);
     }
@@ -121,7 +109,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MapScreen), findsOneWidget);
-    expect(find.text('rider'), findsOneWidget);
+    expect(find.text('R'), findsOneWidget);
     expect(find.byTooltip('Plan bike route'), findsOneWidget);
   });
 
@@ -194,12 +182,16 @@ void main() {
     );
 
     await tester.pumpWidget(
-      const MaterialApp(home: BikeProfileScreen(userEmail: 'rider@example.com')),
+      const MaterialApp(
+        home: BikeProfileScreen(userEmail: 'rider@example.com'),
+      ),
     );
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Could not load bike profile: Something went wrong. Try again.'),
+      find.text(
+        'Could not load bike profile: Something went wrong. Try again.',
+      ),
       findsOneWidget,
     );
   });
@@ -215,10 +207,12 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('BikeNav'), findsOneWidget);
     expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.byIcon(Icons.my_location), findsOneWidget);
+    expect(find.byTooltip('Use current location'), findsNothing);
+    expect(find.byTooltip('Center on current location'), findsOneWidget);
     expect(find.byTooltip('Plan bike route'), findsOneWidget);
-    expect(find.text('No trains'), findsOneWidget);
+    expect(find.text('Filters'), findsOneWidget);
     expect(
       find.text('Search for a destination to plan your ride.'),
       findsNothing,
@@ -255,6 +249,9 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    await tester.tap(find.text('Filters'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Avoid busy roads'), findsOneWidget);
     expect(find.text('Avoid hills'), findsOneWidget);
     expect(find.text('Shortest'), findsOneWidget);
@@ -266,12 +263,18 @@ void main() {
         'ferries.';
 
     expect(find.text(note), findsNothing);
-    await tester.ensureVisible(find.text('Shortest'));
     await tester.tap(find.text('Shortest'));
     await tester.pump();
     expect(find.text(note), findsOneWidget);
     await tester.tap(find.text('Shortest'));
     await tester.pump();
     expect(find.text(note), findsNothing);
+
+    // Applying shows how many filters are on.
+    await tester.tap(find.text('Avoid hills'));
+    await tester.pump();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Filters · 1'), findsOneWidget);
   });
 }
