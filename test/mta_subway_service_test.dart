@@ -92,10 +92,71 @@ void main() {
       after: DateTime(2026, 11, 11, 9, 50),
     )!;
     expect(journey.single.route, '1');
+    expect(journey.single.stops, isEmpty);
     expect(journey.single.pathPoints, [
       const LatLng(40.0, -74.0),
       const LatLng(40.005, -74.005),
       const LatLng(40.01, -74.0),
     ]);
+  });
+
+  test('keeps the stations a train passes between boarding and exiting', () {
+    final data = MtaSubwayData(
+      scheduleDate: DateTime(2026, 11, 11),
+      stations: const [
+        MtaStation(
+          id: 'A',
+          name: 'Alpha',
+          point: LatLng(40.0, -74.0),
+          routes: ['1'],
+        ),
+        MtaStation(
+          id: 'M',
+          name: 'Middle',
+          point: LatLng(40.005, -74.0),
+          routes: ['1'],
+        ),
+        MtaStation(
+          id: 'B',
+          name: 'Bravo',
+          point: LatLng(40.01, -74.0),
+          routes: ['1'],
+        ),
+      ],
+      trips: [
+        MtaScheduledTrip(
+          route: '1',
+          headsign: 'Bravo',
+          calls: [
+            MtaScheduledCall(
+              stationId: 'A',
+              arrival: DateTime(2026, 11, 11, 10),
+              departure: DateTime(2026, 11, 11, 10),
+            ),
+            MtaScheduledCall(
+              stationId: 'M',
+              arrival: DateTime(2026, 11, 11, 10, 5),
+              departure: DateTime(2026, 11, 11, 10, 5),
+            ),
+            MtaScheduledCall(
+              stationId: 'B',
+              arrival: DateTime(2026, 11, 11, 10, 10),
+              departure: DateTime(2026, 11, 11, 10, 10),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final leg = data
+        .findJourney(
+          startStationId: 'A',
+          endStationId: 'B',
+          after: DateTime(2026, 11, 11, 9, 50),
+        )!
+        .single;
+
+    expect(leg.stops.map((stop) => stop.name), ['Middle']);
+    expect(leg.stops.single.arrival, DateTime(2026, 11, 11, 10, 5));
   });
 }

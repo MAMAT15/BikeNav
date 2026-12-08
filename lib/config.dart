@@ -5,3 +5,5 @@ const supabasePublishableKey = 'sb_publishable_LS6wNIywzwgwZQn7T-YofQ_983wgrQm';
 // The BikeNav backend on Render (backend/ in this repo).
 // Android emulator talking to a backend on your computer: 'http://10.0.2.2:<port>'
 const backendUrl = 'https://bikenav.onrender.com';
+
+const cartoApikey = 'cb1_5mqd_1_22691013c9237b10575ee46a';

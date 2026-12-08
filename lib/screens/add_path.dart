@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import '../api_client.dart';
 import '../main.dart' show AuthService;
 import '../services/path_service.dart';
+import '../theme/app_theme.dart';
 
 class AddPathScreen extends StatefulWidget {
   final String userEmail;
@@ -325,9 +326,8 @@ class _AddPathScreenState extends State<AddPathScreen> {
         PathService.validateReachesEnd(track, selectedEnd!.point);
 
     if (problem != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(problem)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
 
@@ -362,9 +362,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
       status: PathService.statusPending,
       date: DateTime.now().toString(),
       points: track,
-      lengthMeters: PathService.trackLength(
-        track.map((p) => p.point).toList(),
-      ),
+      lengthMeters: PathService.trackLength(track.map((p) => p.point).toList()),
       durationSeconds: durationSeconds < 0 ? 0 : durationSeconds,
       bikeType: bikeType,
       startPoint: selectedStart!.point,
@@ -427,11 +425,6 @@ class _AddPathScreenState extends State<AddPathScreen> {
                 ),
               )
             : null,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-        ),
         contentPadding: const EdgeInsets.all(16),
       ),
     );
@@ -446,8 +439,8 @@ class _AddPathScreenState extends State<AddPathScreen> {
     return Container(
       margin: const EdgeInsets.only(top: 4),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE0E0E0)),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: AppColors.outline),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -502,7 +495,6 @@ class _AddPathScreenState extends State<AddPathScreen> {
           },
         ),
       ),
-      backgroundColor: Colors.white,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -526,7 +518,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
               locationInput(
                 start,
                 'Select starting location',
-                Colors.green,
+                AppColors.green,
                 true,
               ),
 
@@ -539,7 +531,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
 
               const SizedBox(height: 10),
 
-              locationInput(end, 'Select destination', Colors.red, false),
+              locationInput(end, 'Select destination', AppColors.red, false),
 
               suggestionList(endSuggestions, false),
 
@@ -557,14 +549,14 @@ class _AddPathScreenState extends State<AddPathScreen> {
                   onPressed: isRecording ? stopRecording : startRecording,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: isRecording
-                        ? const Color(0xFFD32F2F)
-                        : const Color(0xFFEAF3EE),
+                        ? AppColors.red
+                        : AppColors.greenTint,
                     foregroundColor: isRecording
                         ? Colors.white
-                        : const Color(0xFF087B43),
+                        : AppColors.green,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(24),
                     ),
                   ),
                   child: Column(
@@ -591,7 +583,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
                             : 'Record GPS location while riding',
                         style: TextStyle(
                           fontSize: 12,
-                          color: isRecording ? Colors.white70 : Colors.black54,
+                          color: isRecording ? Colors.white70 : AppColors.muted,
                         ),
                       ),
                     ],
@@ -604,14 +596,14 @@ class _AddPathScreenState extends State<AddPathScreen> {
               Text(
                 'Recorded GPS points: ${positions.length} · '
                 '${PathService.formatLength(PathService.trackLength(positions.map((p) => LatLng(p.latitude, p.longitude)).toList()))}',
-                style: const TextStyle(fontSize: 13, color: Colors.grey),
+                style: const TextStyle(fontSize: 13, color: AppColors.muted),
               ),
 
               if (isRecording && positions.isEmpty) ...[
                 const SizedBox(height: 4),
                 const Text(
                   'Waiting for a GPS signal. Recording works best outdoors.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFFB05A00)),
+                  style: TextStyle(fontSize: 13, color: AppColors.amber),
                 ),
               ],
 
@@ -620,10 +612,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
                 Text(
                   routeProblem,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFFB05A00),
-                  ),
+                  style: const TextStyle(fontSize: 13, color: AppColors.amber),
                 ),
               ],
 
@@ -639,7 +628,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     'Upload recorded GPS route and optional description.',
-                    style: TextStyle(fontSize: 14, color: Colors.black54),
+                    style: TextStyle(fontSize: 14, color: AppColors.muted),
                   ),
                 ),
 
@@ -648,15 +637,8 @@ class _AddPathScreenState extends State<AddPathScreen> {
                 TextField(
                   controller: description,
                   maxLines: 3,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     hintText: 'Description (Optional)',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                    ),
                   ),
                 ),
 
@@ -669,11 +651,8 @@ class _AddPathScreenState extends State<AddPathScreen> {
                   child: ElevatedButton(
                     onPressed: isSubmitting ? null : submitPath,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2878F0),
+                      backgroundColor: AppColors.blue,
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
                     ),
                     child: const Text(
                       'Submit Path',

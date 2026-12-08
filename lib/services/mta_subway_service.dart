@@ -61,6 +61,14 @@ class MtaDeparture {
   });
 }
 
+/// A station a train passes between boarding and exiting.
+class MtaTrainStop {
+  final String name;
+  final DateTime arrival;
+
+  const MtaTrainStop({required this.name, required this.arrival});
+}
+
 class MtaTrainLeg {
   final String fromStationId;
   final String toStationId;
@@ -72,6 +80,9 @@ class MtaTrainLeg {
   final DateTime arrival;
   final List<LatLng> pathPoints;
 
+  /// Stations passed between [fromStation] and [toStation], in order.
+  final List<MtaTrainStop> stops;
+
   const MtaTrainLeg({
     required this.fromStationId,
     required this.toStationId,
@@ -82,6 +93,7 @@ class MtaTrainLeg {
     required this.departure,
     required this.arrival,
     required this.pathPoints,
+    this.stops = const [],
   });
 }
 
@@ -237,6 +249,14 @@ class MtaSubwayData {
                 exitIndex,
                 stationsById,
               ),
+              stops: [
+                for (final call in trip.calls.sublist(
+                  boardIndex + 1,
+                  exitIndex,
+                ))
+                  if (stationsById[call.stationId] case final passed?)
+                    MtaTrainStop(name: passed.name, arrival: call.arrival),
+              ],
             );
             nextFrontier[exit.stationId] = (exit.arrival, [...state.$2, leg]);
           }
@@ -263,8 +283,7 @@ class MtaSubwayData {
     final calls = trip.calls.sublist(boardIndex, exitIndex + 1);
     final stationPoints = [
       for (final call in calls)
-        if (stationsById[call.stationId] case final station?)
-          station.point,
+        if (stationsById[call.stationId] case final station?) station.point,
     ];
     final shapePoints = shapes[trip.shapeId];
     if (shapePoints == null || shapePoints.length < 2) return stationPoints;
@@ -545,9 +564,10 @@ Map<String, dynamic> _parseGtfsArchive(List<Object?> args) {
       final longitude = double.tryParse(row['shape_pt_lon'] ?? '');
       final sequence = int.tryParse(row['shape_pt_sequence'] ?? '');
       if (latitude == null || longitude == null || sequence == null) continue;
-      shapeRows
-          .putIfAbsent(shapeId, () => [])
-          .add((sequence, LatLng(latitude, longitude)));
+      shapeRows.putIfAbsent(shapeId, () => []).add((
+        sequence,
+        LatLng(latitude, longitude),
+      ));
     }
   }
   final shapes = <String, List<LatLng>>{

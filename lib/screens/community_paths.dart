@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../api_client.dart';
 import '../services/path_service.dart';
+import '../theme/app_theme.dart';
 
 // Lists the rider's own submissions and pending paths they can confirm.
 class CommunityPathsScreen extends StatefulWidget {
@@ -89,9 +90,8 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
     setState(() => confirmingId = null);
 
     if (updated == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(problem)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
 
@@ -122,7 +122,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
   Widget emptyText(String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Text(text, style: const TextStyle(color: Colors.black54)),
+      child: Text(text, style: const TextStyle(color: AppColors.muted)),
     );
   }
 
@@ -140,11 +140,11 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE0E0E0)),
-        borderRadius: BorderRadius.circular(10),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,14 +158,23 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                path.status,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: path.isVerified
-                      ? const Color(0xFF087B43)
-                      : const Color(0xFFB05A00),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: (path.isVerified ? AppColors.green : AppColors.amber)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  path.status,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: path.isVerified ? AppColors.green : AppColors.amber,
+                  ),
                 ),
               ),
             ],
@@ -176,7 +185,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
             const SizedBox(height: 4),
             Text(
               path.description.trim(),
-              style: const TextStyle(fontSize: 13, color: Colors.black54),
+              style: const TextStyle(fontSize: 13, color: AppColors.muted),
             ),
           ],
           const SizedBox(height: 4),
@@ -186,7 +195,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
               if (distance != null)
                 '${PathService.formatLength(distance)} away',
             ].join(' · '),
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+            style: const TextStyle(fontSize: 12, color: AppColors.muted),
           ),
           if (canConfirm) ...[
             const SizedBox(height: 8),
@@ -197,11 +206,11 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
                     ? null
                     : () => confirmPath(path),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFEAF3EE),
-                  foregroundColor: const Color(0xFF087B43),
+                  backgroundColor: AppColors.greenTint,
+                  foregroundColor: AppColors.green,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(24),
                   ),
                 ),
                 icon: Icon(
@@ -238,7 +247,6 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Community paths')),
-      backgroundColor: Colors.white,
       body: SafeArea(
         child: isLoading
             ? const Center(child: CircularProgressIndicator())
@@ -254,8 +262,7 @@ class _CommunityPathsScreenState extends State<CommunityPathsScreen> {
                           ? 'No pending paths from other riders.'
                           : 'No pending paths from other riders nearby.',
                     ),
-                  for (final path in toReview)
-                    pathCard(path, canConfirm: true),
+                  for (final path in toReview) pathCard(path, canConfirm: true),
 
                   sectionTitle('Your submissions'),
                   if (mine.isEmpty)
