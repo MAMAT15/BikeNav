@@ -7,7 +7,7 @@ import test from "node:test";
 import type { MTA } from "mta-js";
 import { createHandler } from "../src/server.js";
 
-type TransitClient = Pick<MTA, "subway" | "nycFerry">;
+type TransitClient = Pick<MTA, "subway" | "nycFerry" | "routes">;
 
 async function withServer(
   transit: TransitClient,
@@ -88,6 +88,122 @@ test("validates requests and forwards valid train and ferry lookups", async () =
   });
 
   assert.deepEqual(calls, ["subway:A27:A", "ferry:17"]);
+});
+
+test("builds and caches the subway network from MTA route data", async () => {
+  let time = 100_000;
+  let routeListCalls = 0;
+  let routeStationCalls = 0;
+  const transit = {
+    subway: {
+      arrivals: async () => [],
+      routeStations: async () => {
+        routeStationCalls += 1;
+        return {
+          directions: [
+            {
+              direction: "north",
+              headsigns: ["Uptown"],
+              stops: [
+                {
+                  id: "A1N",
+                  parentId: "A1",
+                  name: "Alpha",
+                  lat: 40,
+                  lon: -74,
+                },
+                {
+                  id: "B1N",
+                  parentId: "B1",
+                  name: "Bravo",
+                  lat: 40.01,
+                  lon: -74,
+                },
+              ],
+            },
+          ],
+        };
+      },
+    },
+    nycFerry: {
+      stops: async () => [],
+      arrivals: async () => [],
+    },
+    routes: {
+      list: async () => {
+        routeListCalls += 1;
+        return [{ id: "1", shortName: "1" }];
+      },
+    },
+  } as unknown as TransitClient;
+
+  await withServer(transit, async (baseUrl) => {
+    const first = await fetch(`${baseUrl}/v1/subway/network`);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), {
+      stations: [
+        {
+          id: "A1",
+          name: "Alpha",
+          lat: 40,
+          lon: -74,
+          routes: ["1"],
+        },
+        {
+          id: "B1",
+          name: "Bravo",
+          lat: 40.01,
+          lon: -74,
+          routes: ["1"],
+        },
+      ],
+      patterns: [{ route: "1", headsign: "Uptown", stops: ["A1", "B1"] }],
+    });
+
+    time += 16_000;
+    const second = await fetch(`${baseUrl}/v1/subway/network`);
+    assert.equal(second.status, 200);
+    await second.json();
+  });
+
+  assert.equal(routeListCalls, 1);
+  assert.equal(routeStationCalls, 1);
+});
+
+test("validates and forwards nearby subway arrival-board requests", async () => {
+  const calls: { lat: number; lon: number }[] = [];
+  const transit = {
+    subway: {
+      arrivals: async () => [],
+      routeStations: async () => ({ directions: [] }),
+      arrivalBoard: async (query: { lat: number; lon: number }) => {
+        calls.push(query);
+        return [];
+      },
+    },
+    nycFerry: {
+      stops: async () => [],
+      arrivals: async () => [],
+    },
+    routes: { list: async () => [] },
+  } as unknown as TransitClient;
+
+  await withServer(transit, async (baseUrl) => {
+    const invalid = await fetch(
+      `${baseUrl}/v1/subway/arrival-board?lat=91&lon=-74`,
+    );
+    assert.equal(invalid.status, 400);
+
+    const response = await fetch(
+      `${baseUrl}/v1/subway/arrival-board?lat=40.7&lon=-74`,
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), []);
+  });
+
+  assert.deepEqual(calls, [
+    { lat: 40.7, lon: -74, limitStations: 5, limitArrivals: 3 },
+  ]);
 });
 
 test("returns a safe upstream error without exposing provider details", async () => {

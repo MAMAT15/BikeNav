@@ -40,7 +40,7 @@ The app supports:
 - The ability to avoid ferries when needed
 - Optional NYC Subway routing
 
-The MTA schedule download is about 20 MB on first use and refreshes hourly. It is not a real-time feed, and published schedules may not include every service change.
+Subway route planning loads compact route and station data from the hosted MTA API; it no longer downloads the 20 MB GTFS schedule. Travel times are estimates, and live train arrivals are shown separately when available.
 
 ### Community path tracking
 
@@ -83,13 +83,13 @@ lib/
     community_paths.dart     # Displays and confirms community paths
     route_preferences.dart   # Bike and route preference settings
   services/
-    mta_subway_service.dart  # Loads and processes MTA schedule data
+    mta_subway_service.dart  # Loads MTA route data and estimates train journeys
     path_service.dart        # Handles local community path storage
 
 test/
   community_paths_test.dart          # Tests community path features
   fake_auth_gateway.dart             # Fake authentication service for testing
-  mta_subway_service_test.dart        # Tests MTA schedule functionality
+  mta_subway_service_test.dart        # Tests MTA API route-network planning
   route_preferences_test.dart        # Tests route preference settings
   train_station_selection_test.dart  # Tests train station selection
   widget_test.dart                   # Flutter widget tests
@@ -264,7 +264,7 @@ BikeNav requires an internet connection for:
 - Place search
 - Bicycle route requests
 - Supabase authentication
-- MTA schedule downloads
+- MTA route data and live transit API requests
 
 Location permission must be enabled for GPS-based navigation and route recording.
 
@@ -453,7 +453,7 @@ build/app/outputs/flutter-apk/app-release.apk
 - Supabase is used for account authentication.
 - Bike profiles are currently stored locally using SharedPreferences.
 - Community paths are currently stored locally through PathService. Server-side community path storage is not yet integrated.
-- Route planning uses the published MTA timetable; optional live subway and ferry arrivals are separate.
+- Optional subway routing and live subway/ferry arrivals require the separately deployed hosted MTA transit service. Subway trip durations are estimates, not timetable predictions.
 - Optional live subway and NYC Ferry arrivals use a separate, database-free proxy. See [`transit-api/README.md`](./transit-api/README.md) to deploy it independently and configure `MTA_TRANSIT_API_URL`.
 - Place search uses Photon, and bicycle routes are requested from Valhalla.
 - The map uses OpenStreetMap-based map tiles. Follow the tile provider's usage policy when deploying the app to more users.

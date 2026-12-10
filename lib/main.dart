@@ -1165,8 +1165,8 @@ class _MapScreenState extends State<MapScreen> {
                     icon: Icons.train,
                     title: 'Include trains',
                     subtitle: trains
-                        ? 'Uses the published MTA timetable, not live '
-                              'arrivals. Check service notices and bike rules.'
+                        ? 'Uses MTA route data with estimated train times '
+                              'and live arrival checks.'
                         : null,
                     value: trains,
                     onChanged: (v) => trains = v,
@@ -1375,7 +1375,7 @@ class _MapScreenState extends State<MapScreen> {
     FocusScope.of(context).unfocus();
   }
 
-  // Loads the timetable once and reuses it for later train route searches.
+  // Loads the MTA route network once and reuses it for train route searches.
   Future<MtaSubwayData> _loadMtaSubwayData() async {
     final loaded = _mtaSubwayData;
     if (loaded != null) return loaded;
@@ -1405,7 +1405,7 @@ class _MapScreenState extends State<MapScreen> {
       _isLoading = true;
       _showNavigationPanel = false;
       _routeSummary = useTrains
-          ? 'Loading the MTA timetable and planning your trip...'
+          ? 'Loading MTA route data and planning your trip...'
           : 'Finding a bike route...';
       _directions = const [];
     });
@@ -1711,7 +1711,7 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
-  // Shows the station's scheduled departures when a rider taps an MTA stop.
+  // Shows live departures and estimated route information for a station.
   void _showMtaStationDetails(MtaStation station, MtaTrainLeg? nextLeg) {
     final data = _mtaSubwayData;
     if (data == null) return;
@@ -1720,14 +1720,6 @@ class _MapScreenState extends State<MapScreen> {
         : MtaRealtimeService.instance.subwayArrivals(
             stopId: station.id,
             route: nextLeg.route,
-          );
-    final departures = nextLeg == null
-        ? const <MtaDeparture>[]
-        : data.nextDepartures(
-            station.id,
-            after: DateTime.now(),
-            route: nextLeg.route,
-            headsign: nextLeg.headsign,
           );
     showModalBottomSheet<void>(
       context: context,
@@ -1745,7 +1737,7 @@ class _MapScreenState extends State<MapScreen> {
               ),
               const SizedBox(height: 8),
               if (station.routes.isEmpty)
-                const Text('No scheduled service found')
+                const Text('No subway service found')
               else
                 Wrap(
                   spacing: 6,
@@ -1837,7 +1829,7 @@ class _MapScreenState extends State<MapScreen> {
               ],
               if (nextLeg != null) ...[
                 Text(
-                  'Published schedule',
+                  'Route estimate',
                   style: Theme.of(context).textTheme.titleSmall
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
@@ -1845,34 +1837,15 @@ class _MapScreenState extends State<MapScreen> {
               ],
               if (nextLeg == null)
                 Text('Trip ends here at ${station.name}; no onward departures.')
-              else if (departures.isEmpty)
-                Text(
-                  'No upcoming ${nextLeg.route} trains to '
-                  '${nextLeg.toStation} in the next two hours.',
-                )
               else
-                for (final departure in departures)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: AppColors.blue,
-                      child: Text(
-                        departure.route,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    title: Text(departure.headsign),
-                    trailing: Text(
-                      TimeOfDay.fromDateTime(departure.departure)
-                          .format(context),
-                    ),
-                  ),
+                Text(
+                  'Take the ${nextLeg.route} toward ${nextLeg.headsign} to '
+                  '${nextLeg.toStation}. Times are estimates; use live arrivals.',
+                ),
               const SizedBox(height: 4),
               const Text(
-                'Published timetable is a fallback and may not reflect delays or service changes.',
+                'Route comes from MTA data. Travel times are estimated; '
+                'live arrivals depend on the MTA feed.',
                 style: TextStyle(fontSize: 12, color: AppColors.muted),
               ),
             ],
@@ -2451,7 +2424,7 @@ class _MapScreenState extends State<MapScreen> {
                                         Expanded(
                                           child: Text(
                                             _isLoadingMta
-                                                ? 'Downloading MTA schedule (about 20 MB)...'
+                                                ? 'Loading MTA route data...'
                                                 : _activeFilterSummary,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
@@ -3392,8 +3365,8 @@ class RouteService {
     return best;
   }
 
-  // Uses the published MTA timetable to find a subway itinerary between the
-  // nearest stations, with bicycle routes to and from those stations.
+  // Uses MTA route patterns to find an estimated subway itinerary between
+  // nearby stations, with bicycle routes to and from those stations.
   static Future<RouteResult> planBikeTrainRoute({
     required LatLng start,
     required LatLng end,
@@ -3434,7 +3407,7 @@ class RouteService {
     );
     if (trainJourney == null || trainJourney.isEmpty) {
       throw Exception(
-        'No scheduled subway trip was found between '
+        'No MTA subway route was found between '
         '${boardingStation.name} and ${exitStation.name}.',
       );
     }
@@ -3460,8 +3433,9 @@ class RouteService {
         RouteInstruction(
           text:
               'Take the ${leg.route} train from ${leg.fromStation} to '
-              '${leg.toStation}. Departs ${formatTime(leg.departure)}; '
-              'scheduled arrival ${formatTime(leg.arrival)}.',
+              '${leg.toStation}. About '
+              '${leg.arrival.difference(leg.departure).inMinutes} min; '
+              'check live arrivals.',
           distanceMeters: 0,
           beginLocation: from?.point,
           endLocation: to?.point,

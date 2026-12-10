@@ -84,6 +84,52 @@ class MtaFerryStop {
   }
 }
 
+class MtaNearbySubwayStation {
+  final String name;
+  final double distanceMeters;
+  final List<MtaRealtimeArrival> arrivals;
+
+  const MtaNearbySubwayStation({
+    required this.name,
+    required this.distanceMeters,
+    required this.arrivals,
+  });
+
+  factory MtaNearbySubwayStation.fromJson(Map<String, dynamic> json) {
+    final station = json['station'];
+    final distanceMeters = json['distanceMeters'];
+    final directions = json['directions'];
+    if (station is! Map ||
+        station['name'] is! String ||
+        distanceMeters is! num ||
+        directions is! List) {
+      throw const FormatException('Subway arrival board has an invalid shape.');
+    }
+
+    final arrivals = <MtaRealtimeArrival>[];
+    for (final direction in directions) {
+      if (direction is! Map || direction['arrivals'] is! List) {
+        throw const FormatException(
+          'Subway arrival board direction is invalid.',
+        );
+      }
+      for (final arrival in direction['arrivals'] as List) {
+        if (arrival is! Map<String, dynamic>) {
+          throw const FormatException('Subway arrival board item is invalid.');
+        }
+        arrivals.add(MtaRealtimeArrival.fromJson(arrival));
+      }
+    }
+    arrivals.sort((a, b) => a.arrivalTime.compareTo(b.arrivalTime));
+
+    return MtaNearbySubwayStation(
+      name: station['displayName'] as String? ?? station['name'] as String,
+      distanceMeters: distanceMeters.toDouble(),
+      arrivals: arrivals,
+    );
+  }
+}
+
 class MtaRealtimeService {
   static final MtaRealtimeService instance = MtaRealtimeService();
   static const Duration timeout = Duration(seconds: 75);
@@ -107,6 +153,28 @@ class MtaRealtimeService {
     return json.map(MtaRealtimeArrival.fromJson).toList();
   }
 
+  Future<List<MtaNearbySubwayStation>> nearbySubwayArrivals({
+    required double latitude,
+    required double longitude,
+  }) async {
+    final json = await _getList('/v1/subway/arrival-board', {
+      'lat': latitude.toString(),
+      'lon': longitude.toString(),
+    });
+    return json.map(MtaNearbySubwayStation.fromJson).toList();
+  }
+
+  Future<Map<String, dynamic>> subwayNetwork() async {
+    final json = await _getJson('/v1/subway/network', const {});
+    if (json is! Map<String, dynamic>) {
+      throw const MtaRealtimeApiException(
+        502,
+        'Live transit service returned an invalid response.',
+      );
+    }
+    return json;
+  }
+
   Future<List<MtaFerryStop>> ferryStops() async {
     final json = await _getList('/v1/nyc-ferry/stops');
     return json.map(MtaFerryStop.fromJson).toList();
@@ -124,6 +192,22 @@ class MtaRealtimeService {
     String path, [
     Map<String, String> query = const {},
   ]) async {
+    final decoded = await _getJson(path, query);
+    if (decoded is! List) {
+      throw const MtaRealtimeApiException(
+        502,
+        'Live transit service returned an invalid response.',
+      );
+    }
+    return decoded.map((value) {
+      if (value is! Map<String, dynamic>) {
+        throw const FormatException('Transit response item is invalid.');
+      }
+      return value;
+    }).toList();
+  }
+
+  Future<Object?> _getJson(String path, Map<String, String> query) async {
     final trimmedBaseUrl = baseUrl.trim();
     if (trimmedBaseUrl.isEmpty) {
       throw const MtaRealtimeApiException(
@@ -177,17 +261,6 @@ class MtaRealtimeService {
           : 'Live transit request failed (${response.statusCode}).';
       throw MtaRealtimeApiException(response.statusCode, message);
     }
-    if (decoded is! List) {
-      throw const MtaRealtimeApiException(
-        502,
-        'Live transit service returned an invalid response.',
-      );
-    }
-    return decoded.map((value) {
-      if (value is! Map<String, dynamic>) {
-        throw const FormatException('Transit response item is invalid.');
-      }
-      return value;
-    }).toList();
+    return decoded;
   }
 }

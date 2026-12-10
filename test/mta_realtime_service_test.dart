@@ -43,6 +43,43 @@ void main() {
     },
   );
 
+  test('loads compact subway network data from the transit API', () async {
+    Uri? requestedUri;
+    final service = MtaRealtimeService(
+      baseUrl: 'https://transit.example.test',
+      client: MockClient((request) async {
+        requestedUri = request.url;
+        return http.Response(
+          jsonEncode({
+            'stations': [
+              {
+                'id': 'A',
+                'name': 'Alpha',
+                'lat': 40.0,
+                'lon': -74.0,
+                'routes': ['1'],
+              },
+            ],
+            'patterns': [
+              {
+                'route': '1',
+                'headsign': 'Uptown',
+                'stops': ['A', 'B'],
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    final network = await service.subwayNetwork();
+
+    expect(requestedUri!.path, '/v1/subway/network');
+    expect(network['stations'], hasLength(1));
+    expect(network['patterns'], hasLength(1));
+  });
+
   test('parses ferry stops and live arrivals', () async {
     final service = MtaRealtimeService(
       baseUrl: 'https://transit.example.test',

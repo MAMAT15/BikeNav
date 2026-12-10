@@ -57,13 +57,14 @@ class TrainTripSummary {
 
     final waitMinutes = (waitSeconds / 60).round();
     final lines = <String>[
-      'About ${_duration(totalSeconds)} total, arrive ${_time(arrival)}',
+      'About ${_duration(totalSeconds)} total (estimate), arrive '
+          '${_time(arrival)} (estimate)',
       '$bikeDistanceText by bike: ${_duration(bikeToStationSeconds)} to the '
           'station, ${_duration(bikeFromStationSeconds)} after the train',
-      'MTA ${legs.map((leg) => leg.route).join(' → ')} from $boardingName to '
-          '$exitName, ${_duration(onTrainSeconds)} on the train',
-      'Train leaves ${_time(first.departure)}'
-          '${waitMinutes >= 1 ? ' · about $waitMinutes min waiting at the station' : ''}',
+      'Estimated MTA ${legs.map((leg) => leg.route).join(' → ')} from '
+          '$boardingName to $exitName, ${_duration(onTrainSeconds)} on the train',
+      if (waitMinutes >= 1)
+        'Allow about $waitMinutes min waiting at the station; check live arrivals',
     ];
 
     return TrainTripSummary(

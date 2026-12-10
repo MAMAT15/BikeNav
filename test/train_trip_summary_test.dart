@@ -31,7 +31,7 @@ void main() {
     exitName: 'Delta',
   );
 
-  test('totals bike, wait and train time and arrives at the destination', () {
+  test('totals bike, estimated wait and train time', () {
     final summary = build([
       leg('A', DateTime(2026, 11, 11, 17, 8), DateTime(2026, 11, 11, 17, 29)),
     ]);
@@ -41,10 +41,13 @@ void main() {
     expect(summary.onTrainSeconds, 21 * 60);
     expect(summary.totalSeconds, 33 * 60);
     expect(summary.arrival, DateTime(2026, 11, 11, 17, 33));
-    expect(summary.lines.first, 'About 33 min total, arrive 5:33 PM');
+    expect(
+      summary.lines.first,
+      'About 33 min total (estimate), arrive 5:33 PM (estimate)',
+    );
     expect(summary.text, contains('3 min to the station, 4 min after'));
-    expect(summary.text, contains('MTA A from Alpha to Delta'));
-    expect(summary.text, contains('about 5 min waiting at the station'));
+    expect(summary.text, contains('Estimated MTA A from Alpha to Delta'));
+    expect(summary.text, contains('Allow about 5 min waiting at the station'));
   });
 
   test('a transfer counts its wait as time on the trains', () {

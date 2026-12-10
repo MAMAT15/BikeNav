@@ -19,6 +19,7 @@ plans afterward, so check its current pricing before relying on it.
 The service provides:
 
 - `GET /health`
+- `GET /v1/subway/network`
 - `GET /v1/subway/arrivals?stopId=A27&route=A`
 - `GET /v1/nyc-ferry/stops`
 - `GET /v1/nyc-ferry/arrivals?stop=17`
@@ -26,6 +27,11 @@ The service provides:
 Successful responses use the JSON shapes returned by `mta-js`. Requests are
 cached briefly and rate-limited; upstream errors are returned without exposing
 the API key or provider response.
+The station and route network is cached in service memory for 24 hours. On a
+cold start, the proxy requests the route list and each subway route pattern
+from mtaapi.dev to rebuild that cache. The mobile app gets one compact response
+instead of downloading the roughly 20 MB MTA GTFS archive. Train travel times
+are estimated from route stops; live arrivals are fetched separately.
 
 ## Point the Flutter app at the new service
 

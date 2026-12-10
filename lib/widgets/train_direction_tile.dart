@@ -83,7 +83,7 @@ class _TrainDirectionTileState extends State<TrainDirectionTile> {
                     ),
                   ),
                   Text(
-                    formatTrainTime(leg.departure),
+                    '~${formatTrainTime(leg.departure)}',
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                   Icon(
@@ -222,11 +222,18 @@ class _TrainLegDetailsState extends State<TrainLegDetails> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(
+            'Times are estimates. Check live arrivals before boarding.',
+            style: TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+        ),
         row(
           marker: dot(),
           child: stopLine(
             'Get on at ${leg.fromStation}',
-            formatTrainTime(leg.departure),
+            '~${formatTrainTime(leg.departure)}',
           ),
         ),
         if (stops.isNotEmpty)
@@ -273,7 +280,7 @@ class _TrainLegDetailsState extends State<TrainLegDetails> {
                               ),
                             ),
                             Text(
-                              formatTrainTime(stop.arrival),
+                              '~${formatTrainTime(stop.arrival)}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.muted,
@@ -291,7 +298,7 @@ class _TrainLegDetailsState extends State<TrainLegDetails> {
           showLine: false,
           child: stopLine(
             'Get off at ${leg.toStation}',
-            formatTrainTime(leg.arrival),
+            '~${formatTrainTime(leg.arrival)}',
           ),
         ),
       ],
