@@ -53,6 +53,11 @@ Riders can record routes and submit them as community paths. Each path includes:
 - Bike type metadata
 - Confirmation counts from other users
 
+Active recordings continue when you leave the Add Path screen or put the app in
+the background. On Android, a foreground notification remains visible while
+recording. Background location access must be granted when prompted; on iOS,
+choose **Always Allow**. Force-quitting the app may stop an active recording.
+
 Community paths are currently stored locally. The app includes a confirmation and verification workflow, and verified paths can be considered during route planning.
 
 ### Route optimization

@@ -1010,9 +1010,12 @@ class _MapScreenState extends State<MapScreen> {
   LatLng? _routeEnd;
   List<LatLng> _routePoints = const [];
   List<List<LatLng>> _routeSegments = const [];
+  List<List<LatLng>> _fullRouteSegments = const [];
   List<MtaTrainLeg> _trainRouteLegs = const [];
   List<RouteInstruction> _directions = const [];
   StreamSubscription<Position>? _positionSubscription;
+  Timer? _routeTrimTimer;
+  double _routeProgressMeters = 0;
   int _nextDirectionIndex = 0;
   String _routeSummary = 'Search for a destination to plan your ride.';
   String _navigationMessage = '';
@@ -1240,13 +1243,7 @@ class _MapScreenState extends State<MapScreen> {
       _avoidHills = hills;
       _shortest = shortest;
       if (trainsChanged) {
-        _routePoints = const [];
-        _routeSegments = const [];
-        _trainRouteLegs = const [];
-        _directions = const [];
-        _routeUsesTrain = false;
-        _trainRouteStations = const [];
-        _routeSummary = 'Search for a destination to plan your ride.';
+        _clearPlannedRoute();
       }
     });
 
@@ -1258,6 +1255,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     unawaited(_positionSubscription?.cancel());
+    _routeTrimTimer?.cancel();
     _originSearchTimer?.cancel();
     _destinationSearchTimer?.cancel();
     _originController.dispose();
@@ -1289,6 +1287,8 @@ class _MapScreenState extends State<MapScreen> {
     try {
       final location = await _getCurrentLocation();
       if (!mounted) return;
+      _originSearchTimer?.cancel();
+      _originSearchVersion++;
       setState(() {
         _currentLocation = location;
         _originController.text = 'Current location';
@@ -1375,6 +1375,36 @@ class _MapScreenState extends State<MapScreen> {
     FocusScope.of(context).unfocus();
   }
 
+  void _clearPlannedRoute() {
+    _routeStart = null;
+    _routeEnd = null;
+    _routePoints = const [];
+    _routeSegments = const [];
+    _fullRouteSegments = const [];
+    _routeProgressMeters = 0;
+    _trainRouteLegs = const [];
+    _directions = const [];
+    _routeSummary = 'Search for a destination to plan your ride.';
+    _routeDistanceMeters = 0;
+    _routeDurationSeconds = 0;
+    _routeArrival = null;
+    _routeUsesTrain = false;
+    _trainRouteStations = const [];
+    _nextDirectionIndex = 0;
+    _showAllDirections = false;
+    _showNavigationPanel = false;
+    _navPanelExpanded = false;
+    _navigationMessage = '';
+    _lastRecalculation = null;
+  }
+
+  void _editRouteSearch() {
+    setState(() {
+      _clearPlannedRoute();
+      _editingSearch = true;
+    });
+  }
+
   // Loads the MTA route network once and reuses it for train route searches.
   Future<MtaSubwayData> _loadMtaSubwayData() async {
     final loaded = _mtaSubwayData;
@@ -1402,12 +1432,11 @@ class _MapScreenState extends State<MapScreen> {
     final useTrains = _includeTrains;
 
     setState(() {
+      _clearPlannedRoute();
       _isLoading = true;
-      _showNavigationPanel = false;
       _routeSummary = useTrains
           ? 'Loading MTA route data and planning your trip...'
           : 'Finding a bike route...';
-      _directions = const [];
     });
 
     try {
@@ -1487,9 +1516,11 @@ class _MapScreenState extends State<MapScreen> {
         _routeStart = start;
         _routeEnd = end;
         _routePoints = plannedRoute.points;
-        _routeSegments = plannedRoute.segments.isEmpty
+        _fullRouteSegments = plannedRoute.segments.isEmpty
             ? [plannedRoute.points]
             : plannedRoute.segments;
+        _routeSegments = _fullRouteSegments;
+        _routeProgressMeters = 0;
         _trainRouteLegs = plannedRoute.trainLegs;
         _directions = plannedRoute.directions;
         _routeSummary = plannedRoute.summary;
@@ -1520,6 +1551,8 @@ class _MapScreenState extends State<MapScreen> {
         _routeSummary = message;
         _routePoints = const [];
         _routeSegments = const [];
+        _fullRouteSegments = const [];
+        _routeProgressMeters = 0;
         _trainRouteLegs = const [];
         _routeStart = null;
         _routeEnd = null;
@@ -1570,6 +1603,12 @@ class _MapScreenState extends State<MapScreen> {
         _navPanelExpanded = false;
         _nextDirectionIndex = 0;
       });
+      _routeTrimTimer?.cancel();
+      _routeTrimTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _trimRouteBehindRider(),
+      );
+      _trimRouteBehindRider();
       _followRider(location, heading: _initialHeading(location));
       _positionSubscription =
           Geolocator.getPositionStream(
@@ -1581,6 +1620,8 @@ class _MapScreenState extends State<MapScreen> {
             _handlePosition,
             onError: (Object error) {
               if (!mounted) return;
+              _routeTrimTimer?.cancel();
+              _routeTrimTimer = null;
               setState(() {
                 _isNavigating = false;
                 _navigationMessage =
@@ -1600,18 +1641,41 @@ class _MapScreenState extends State<MapScreen> {
 
   // Stops GPS updates and clears the active navigation state.
   Future<void> _stopNavigation() async {
+    _routeTrimTimer?.cancel();
+    _routeTrimTimer = null;
     await _positionSubscription?.cancel();
     _positionSubscription = null;
     if (!mounted) return;
     setState(() {
       _isNavigating = false;
       _isRecalculating = false;
-      _navigationMessage = 'Navigation paused';
-      _navPanelExpanded = false;
-      _showAllDirections = false;
-      _showNavigationPanel = false;
+      _clearPlannedRoute();
     });
     _mapController.rotate(0);
+  }
+
+  void _trimRouteBehindRider() {
+    if (!mounted || !_isNavigating || _fullRouteSegments.isEmpty) return;
+    if (_routeUsesTrain &&
+        _nextDirectionIndex < _directions.length &&
+        _directions[_nextDirectionIndex].trainLeg != null) {
+      return;
+    }
+
+    final location = _currentLocation;
+    if (location == null) return;
+
+    final trimmed = RouteService.trimPassedRouteSegments(
+      segments: _fullRouteSegments,
+      location: location,
+      previousProgressMeters: _routeProgressMeters,
+    );
+    if (trimmed.progressMeters <= _routeProgressMeters + 0.2) return;
+
+    setState(() {
+      _routeSegments = trimmed.segments;
+      _routeProgressMeters = trimmed.progressMeters;
+    });
   }
 
   // Updates the rider marker, distance to the next step, and off-route checks.
@@ -1693,7 +1757,9 @@ class _MapScreenState extends State<MapScreen> {
       if (result != null && _isNavigating) {
         _routeStart = location;
         _routePoints = result.points;
-        _routeSegments = [result.points];
+        _fullRouteSegments = [result.points];
+        _routeSegments = _fullRouteSegments;
+        _routeProgressMeters = 0;
         _trainRouteLegs = const [];
         _directions = result.directions;
         _routeSummary = result.summary;
@@ -2338,6 +2404,15 @@ class _MapScreenState extends State<MapScreen> {
                                           ),
                                         ),
                                       ),
+                                      IconButton(
+                                        tooltip:
+                                            'Use current location as start',
+                                        onPressed: _useCurrentLocation,
+                                        icon: const Icon(
+                                          Icons.my_location,
+                                          color: AppColors.green,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                   if (_originSuggestions.isNotEmpty)
@@ -2749,8 +2824,7 @@ class _MapScreenState extends State<MapScreen> {
                                 if (!_isNavigating)
                                   IconButton(
                                     tooltip: 'Edit search',
-                                    onPressed: () =>
-                                        setState(() => _editingSearch = true),
+                                    onPressed: _editRouteSearch,
                                     icon: const Icon(Icons.edit_outlined),
                                   ),
                               ],
@@ -3263,6 +3337,159 @@ class RouteService {
   ) => preferences.shortest
       ? a.distanceMeters < b.distanceMeters
       : a.durationSeconds < b.durationSeconds;
+
+  // Returns the route line starting at the rider's closest point on it.
+  // Progress never moves backward, and distant GPS fixes do not trim the line.
+  static ({List<List<LatLng>> segments, double progressMeters})
+  trimPassedRouteSegments({
+    required List<List<LatLng>> segments,
+    required LatLng location,
+    required double previousProgressMeters,
+    double maxDistanceMeters = 50,
+  }) {
+    var closestDistance = double.infinity;
+    var closestProgress = previousProgressMeters;
+    var closestSegmentIndex = -1;
+    var closestEdgeIndex = -1;
+    var closestFraction = 0.0;
+    var closestPoint = location;
+    var cumulativeMeters = 0.0;
+    const distance = Distance();
+
+    for (var segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
+      final segment = segments[segmentIndex];
+      if (segment.isEmpty) continue;
+      if (segment.length == 1) {
+        final progress = cumulativeMeters;
+        final meters = distance.as(LengthUnit.Meter, location, segment.first);
+        if (progress + 0.2 >= previousProgressMeters &&
+            meters < closestDistance) {
+          closestDistance = meters;
+          closestProgress = progress;
+          closestSegmentIndex = segmentIndex;
+          closestEdgeIndex = -1;
+          closestFraction = 0;
+          closestPoint = segment.first;
+        }
+        continue;
+      }
+
+      for (var edgeIndex = 0; edgeIndex < segment.length - 1; edgeIndex++) {
+        final start = segment[edgeIndex];
+        final end = segment[edgeIndex + 1];
+        final latitudeRadians =
+            (location.latitude + start.latitude + end.latitude) * math.pi / 540;
+        final longitudeScale = 111320 * math.cos(latitudeRadians);
+        final deltaX = (end.longitude - start.longitude) * longitudeScale;
+        final deltaY = (end.latitude - start.latitude) * 111320;
+        final relativeX =
+            (location.longitude - start.longitude) * longitudeScale;
+        final relativeY = (location.latitude - start.latitude) * 111320;
+        final lengthSquared = deltaX * deltaX + deltaY * deltaY;
+        final fraction = lengthSquared == 0
+            ? 0.0
+            : ((relativeX * deltaX + relativeY * deltaY) / lengthSquared).clamp(
+                0.0,
+                1.0,
+              );
+        final projected = LatLng(
+          start.latitude + (end.latitude - start.latitude) * fraction,
+          start.longitude + (end.longitude - start.longitude) * fraction,
+        );
+        final edgeLength = distance.as(LengthUnit.Meter, start, end);
+        final progress = cumulativeMeters + edgeLength * fraction;
+        final meters = distance.as(LengthUnit.Meter, location, projected);
+
+        if (progress + 0.2 >= previousProgressMeters &&
+            (meters < closestDistance - 0.2 ||
+                ((meters - closestDistance).abs() <= 0.2 &&
+                    progress > closestProgress))) {
+          closestDistance = meters;
+          closestProgress = progress;
+          closestSegmentIndex = segmentIndex;
+          closestEdgeIndex = edgeIndex;
+          closestFraction = fraction;
+          closestPoint = projected;
+        }
+        cumulativeMeters += edgeLength;
+      }
+    }
+
+    if (closestSegmentIndex < 0 || closestDistance > maxDistanceMeters) {
+      return (
+        segments: _segmentsFromProgress(segments, previousProgressMeters),
+        progressMeters: previousProgressMeters,
+      );
+    }
+
+    final remaining = <List<LatLng>>[];
+    for (
+      var segmentIndex = closestSegmentIndex;
+      segmentIndex < segments.length;
+      segmentIndex++
+    ) {
+      if (segments[segmentIndex].isEmpty) continue;
+      if (segmentIndex != closestSegmentIndex) {
+        remaining.add(segments[segmentIndex]);
+        continue;
+      }
+
+      final nextPointIndex = closestEdgeIndex < 0
+          ? segments[segmentIndex].length
+          : closestEdgeIndex + (closestFraction >= 1 - 1e-9 ? 2 : 1);
+      remaining.add([
+        closestPoint,
+        ...segments[segmentIndex].skip(nextPointIndex),
+      ]);
+    }
+    return (segments: remaining, progressMeters: closestProgress);
+  }
+
+  static List<List<LatLng>> _segmentsFromProgress(
+    List<List<LatLng>> segments,
+    double progressMeters,
+  ) {
+    if (progressMeters <= 0) return segments;
+    var cumulativeMeters = 0.0;
+    const distance = Distance();
+
+    for (var segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
+      final segment = segments[segmentIndex];
+      if (segment.isEmpty) continue;
+      if (segment.length == 1) {
+        if (cumulativeMeters >= progressMeters) {
+          return [segment, ...segments.skip(segmentIndex + 1)];
+        }
+        continue;
+      }
+
+      for (var edgeIndex = 0; edgeIndex < segment.length - 1; edgeIndex++) {
+        final start = segment[edgeIndex];
+        final end = segment[edgeIndex + 1];
+        final edgeLength = distance.as(LengthUnit.Meter, start, end);
+        if (cumulativeMeters + edgeLength >= progressMeters) {
+          final fraction = edgeLength == 0
+              ? 0.0
+              : ((progressMeters - cumulativeMeters) / edgeLength).clamp(
+                  0.0,
+                  1.0,
+                );
+          final point = LatLng(
+            start.latitude + (end.latitude - start.latitude) * fraction,
+            start.longitude + (end.longitude - start.longitude) * fraction,
+          );
+          final nextPointIndex = fraction >= 1 ? edgeIndex + 2 : edgeIndex + 1;
+          return [
+            [point, ...segment.skip(nextPointIndex)],
+            ...segments.skip(segmentIndex + 1).where((next) => next.isNotEmpty),
+          ];
+        }
+        cumulativeMeters += edgeLength;
+      }
+    }
+
+    return const [];
+  }
 
   // With trains on: keeps the train trip only when it beats riding the whole
   // way (less riding with Shortest on, otherwise sooner arrival). Otherwise

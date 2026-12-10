@@ -294,6 +294,53 @@ void main() {
     expect(PathService.validateReachesEnd(const [], destination), isNotNull);
   });
 
+  test('trims the crossed part of a route and never moves backward', () {
+    const route = [
+      LatLng(40.0, -74.0),
+      LatLng(40.0, -73.999),
+      LatLng(40.0, -73.998),
+    ];
+
+    final halfway = RouteService.trimPassedRouteSegments(
+      segments: [route],
+      location: const LatLng(40.0, -73.9995),
+      previousProgressMeters: 0,
+    );
+
+    expect(halfway.segments.single.first.longitude, closeTo(-73.9995, 1e-6));
+    expect(halfway.segments.single.last, route.last);
+    expect(halfway.progressMeters, greaterThan(0));
+
+    final behind = RouteService.trimPassedRouteSegments(
+      segments: [route],
+      location: const LatLng(40.0, -73.9998),
+      previousProgressMeters: halfway.progressMeters,
+    );
+
+    expect(behind.progressMeters, halfway.progressMeters);
+    expect(behind.segments.single.first, halfway.segments.single.first);
+
+    final distant = RouteService.trimPassedRouteSegments(
+      segments: [route],
+      location: const LatLng(40.01, -74.0),
+      previousProgressMeters: 0,
+    );
+    expect(distant.segments, [route]);
+    expect(distant.progressMeters, 0);
+
+    final laterSegment = RouteService.trimPassedRouteSegments(
+      segments: [
+        [route[0], route[1]],
+        [route[1], route[2]],
+      ],
+      location: const LatLng(40.0, -73.9985),
+      previousProgressMeters: 0,
+    );
+    expect(laterSegment.segments, [
+      [const LatLng(40.0, -73.9985), route[2]],
+    ]);
+  });
+
   testWidgets('submit step is hidden until a valid route is recorded', (
     tester,
   ) async {

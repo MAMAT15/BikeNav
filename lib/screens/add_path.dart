@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -10,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../api_client.dart';
 import '../main.dart' show AuthService;
+import '../services/path_recording_service.dart';
 import '../services/path_service.dart';
 import '../theme/app_theme.dart';
 
@@ -27,11 +26,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
   final end = TextEditingController();
   final description = TextEditingController();
 
-  List<Position> positions = [];
-
-  StreamSubscription<Position>? positionStream;
-
-  bool isRecording = false;
+  final PathRecordingService recording = PathRecordingService.instance;
   bool isSubmitting = false;
   bool searchingStart = false;
   bool searchingEnd = false;
@@ -47,6 +42,26 @@ class _AddPathScreenState extends State<AddPathScreen> {
 
   _PlaceSuggestion? selectedStart;
   _PlaceSuggestion? selectedEnd;
+
+  List<Position> get positions => recording.positions;
+  bool get isRecording => recording.isRecording;
+
+  @override
+  void initState() {
+    super.initState();
+    recording.addListener(_onRecordingChanged);
+  }
+
+  void _onRecordingChanged() {
+    if (!mounted) return;
+
+    final error = recording.takeRecordingError();
+    setState(() {});
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
 
   // Search places with Photon
   void searchPlaces(String query, bool isStart) {
@@ -182,122 +197,15 @@ class _AddPathScreenState extends State<AddPathScreen> {
     FocusScope.of(context).unfocus();
   }
 
-  TrackPoint toTrackPoint(Position position) {
-    return TrackPoint(
-      point: LatLng(position.latitude, position.longitude),
-      time: position.timestamp,
-      accuracy: position.accuracy,
-    );
-  }
-
-  // On Android a foreground notification keeps GPS running while the
-  // phone is locked.
-  LocationSettings recordingSettings() {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 5,
-        foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'BikeNav is recording your ride',
-          notificationText: 'Open BikeNav to stop recording.',
-          enableWakeLock: true,
-        ),
-      );
-    }
-    return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 5,
-    );
-  }
-
-  // Start GPS recording
-  // Starts GPS recording after checking that location permission is available.
   Future<void> startRecording() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    final error = await recording.startRecording();
+    if (!mounted || error == null) return;
 
-    if (!mounted) return;
-
-    if (!serviceEnabled) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enable location services')),
-      );
-      return;
-    }
-
-    LocationPermission permission = await Geolocator.checkPermission();
-
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-
-    if (!mounted) return;
-
-    if (permission == LocationPermission.denied ||
-        permission == LocationPermission.deniedForever) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Location permission is required')),
-      );
-      return;
-    }
-
-    positions.clear();
-
-    positionStream =
-        Geolocator.getPositionStream(
-          locationSettings: recordingSettings(),
-        ).listen(
-          (Position position) {
-            if (!mounted) return;
-
-            // Skip low-accuracy fixes and GPS jumps
-            final previous = positions.isEmpty
-                ? null
-                : toTrackPoint(positions.last);
-            final next = toTrackPoint(position);
-            if (!PathService.shouldKeepFix(previous, next)) {
-              // A lone first point is often an old cached location. Start
-              // again from the new fix so it cannot block the recording.
-              if (positions.length == 1 &&
-                  PathService.shouldKeepFix(null, next)) {
-                setState(() {
-                  positions = [position];
-                });
-              }
-              return;
-            }
-
-            setState(() {
-              positions.add(position);
-            });
-          },
-          onError: (Object error) {
-            if (!mounted) return;
-
-            stopRecording();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Location updates stopped. Recording paused.'),
-              ),
-            );
-          },
-        );
-
-    setState(() {
-      isRecording = true;
-    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
-  // Stop GPS recording
-  // Stops the GPS stream and keeps the points recorded so far.
   Future<void> stopRecording() async {
-    await positionStream?.cancel();
-    positionStream = null;
-
-    if (!mounted) return;
-
-    setState(() {
-      isRecording = false;
-    });
+    await recording.stopRecording();
   }
 
   // Submit path
@@ -320,7 +228,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
       return;
     }
 
-    final track = positions.map(toTrackPoint).toList();
+    final track = positions.map(recording.toTrackPoint).toList();
     final problem =
         PathService.validateTrack(track) ??
         PathService.validateReachesEnd(track, selectedEnd!.point);
@@ -461,7 +369,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
   void dispose() {
     startTimer?.cancel();
     endTimer?.cancel();
-    positionStream?.cancel();
+    recording.removeListener(_onRecordingChanged);
 
     start.dispose();
     end.dispose();
@@ -476,7 +384,7 @@ class _AddPathScreenState extends State<AddPathScreen> {
     // PathService checks. Otherwise routeProblem says what is missing.
     String? routeProblem;
     if (!isRecording && positions.isNotEmpty) {
-      final track = positions.map(toTrackPoint).toList();
+      final track = positions.map(recording.toTrackPoint).toList();
       routeProblem = PathService.validateTrack(track);
       routeProblem ??= selectedEnd == null
           ? 'Select a destination from the suggestions to check your route.'

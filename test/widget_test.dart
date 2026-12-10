@@ -208,7 +208,8 @@ void main() {
     await tester.pump();
 
     expect(find.byType(TextField), findsNWidgets(2));
-    expect(find.byIcon(Icons.my_location), findsOneWidget);
+    expect(find.byIcon(Icons.my_location), findsNWidgets(2));
+    expect(find.byTooltip('Use current location as start'), findsOneWidget);
     expect(find.byTooltip('Use current location'), findsNothing);
     expect(find.byTooltip('Center on current location'), findsOneWidget);
     expect(find.byTooltip('Plan bike route'), findsOneWidget);
