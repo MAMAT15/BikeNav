@@ -79,28 +79,64 @@ BikeNav can compare a standard bike route against available verified community p
 ## Project Structure
 
 ```text
-lib/
-  auth_gateway.dart          # Handles Supabase sign-in and sign-up
-  config.dart                # Supabase project configuration
-  main.dart                  # App entry point, map, and main navigation
-  screens/
-    add_path.dart            # Records and submits community paths
-    community_paths.dart     # Displays and confirms community paths
-    route_preferences.dart   # Bike and route preference settings
-  services/
-    mta_subway_service.dart  # Loads MTA route data and estimates train journeys
-    path_service.dart        # Handles local community path storage
-
-test/
-  community_paths_test.dart          # Tests community path features
-  fake_auth_gateway.dart             # Fake authentication service for testing
-  mta_subway_service_test.dart        # Tests MTA API route-network planning
-  route_preferences_test.dart        # Tests route preference settings
-  train_station_selection_test.dart  # Tests train station selection
-  widget_test.dart                   # Flutter widget tests
-
-supabase/
-  migrations/                # Database migration files
+lib/                           # Flutter application source
+  main.dart                    # App entry point, map, and navigation UI
+  api_client.dart              # HTTP client for the application backend
+  auth_gateway.dart            # Authentication interface and Supabase integration
+  config.dart                  # App configuration and Supabase initialization
+  screens/                     # Full-screen app flows
+    add_path.dart              # Records and submits a community bike path
+    community_paths.dart       # Browses and navigates community paths
+    route_preferences.dart     # Selects route and cycling preferences
+  services/                    # Reusable app and transit logic
+    distance_format.dart       # Formats distances for display
+    mta_line_colors.dart       # Maps MTA lines to display colors
+    mta_realtime_service.dart  # Retrieves and parses MTA real-time data
+    mta_subway_service.dart    # Finds subway routes and trip options
+    path_recording_service.dart # Records GPS points during path recording
+    path_service.dart          # Community path data and backend operations
+    train_trip_summary.dart    # Builds summaries of train trips
+    trip_progress.dart         # Tracks progress through a trip
+  theme/                       # Shared visual styling
+    app_theme.dart             # App-wide colors and component themes
+  widgets/                     # Reusable UI components
+    route_legend.dart          # Explains route and map indicators
+    train_direction_tile.dart # Displays a train direction option
+test/                          # Flutter unit and widget tests
+  community_paths_test.dart    # Tests community paths and route behavior
+  distance_format_test.dart    # Tests distance formatting
+  fake_auth_gateway.dart       # Fake authentication implementation for tests
+  mta_line_colors_test.dart    # Tests MTA line color mapping
+  mta_realtime_service_test.dart # Tests MTA real-time data handling
+  mta_subway_service_test.dart # Tests subway route and trip planning
+  route_preferences_test.dart  # Tests route preference behavior
+  train_direction_tile_test.dart # Tests the train direction widget
+  train_station_selection_test.dart # Tests train station selection
+  train_trip_summary_test.dart # Tests train trip summaries
+  trip_progress_test.dart      # Tests trip progress calculations
+  widget_test.dart             # Tests app-level widgets and controls
+backend/                       # Dart HTTP API for app features
+  bin/server.dart              # Backend server entry point
+  lib/                         # Backend routes, auth, and shared helpers
+    account_routes.dart        # Account-related API endpoints
+    app.dart                   # Creates and configures the API application
+    auth.dart                  # Authentication and authorization helpers
+    config.dart                # Backend environment configuration
+    http_util.dart             # Shared HTTP response utilities
+    navigation_routes.dart     # Navigation and path API endpoints
+    validation.dart            # Request input validation
+  test/                        # Backend automated tests
+  tool/smoke_test.dart         # Basic end-to-end backend smoke test
+supabase/                      # Supabase database configuration
+  migrations/                  # Ordered database schema migrations
+    20261119042432_init_schema.sql # Initial database schema
+    20261130221836_community_route_details.sql # Community route details
+    20261204150000_multiple_bike_profiles.sql # Support for multiple bike profiles
+android/                       # Android platform project and native configuration
+ios/                           # iOS platform project and native configuration
+transit-api/                   # Node.js/TypeScript transit data service
+  src/server.ts                # Transit API server and request handlers
+  test/server.test.ts           # Transit API server tests
 ```
 
 ## Prerequisites

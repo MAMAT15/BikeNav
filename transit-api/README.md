@@ -1,43 +1,45 @@
 # BikeNav live transit service
 
-This is a standalone proxy for live subway and NYC Ferry data from
-[mtaapi.dev](https://www.mtaapi.dev/). It runs independently of `backend/`:
-it does not connect to Supabase, read `DATABASE_URL`, or modify the existing
-Render backend.
+This Node.js/TypeScript service proxies subway and NYC Ferry data from
+[mtaapi.dev](https://www.mtaapi.dev/). It runs independently of `backend/` and
+does not use a database.
 
-## Deploy as a separate Render service
+## Deploy on Render
 
-Create a new **Web Service** in the separate Render account and connect this
-repository. Set **Root Directory** to `transit-api`; use `npm install` as the
-build command and `npm start` as the start command. Render provides `PORT`.
+Create a Web Service for this repository with:
 
-Add `MTA_API_KEY` as a secret environment variable in that service. Create the
-key in the mtaapi.dev dashboard; do not put it in this repository or in the
-mobile app. The hosted mtaapi.dev API currently offers a 7-day trial and paid
-plans afterward, so check its current pricing before relying on it.
+- **Root Directory:** `transit-api`
+- **Build Command:** `npm ci`
+- **Start Command:** `npm start`
 
-The service provides:
+Render supplies `PORT`. Add `MTA_API_KEY` as a secret environment variable;
+create the key through the mtaapi.dev dashboard. Check the provider's current
+plans and limits before deploying.
+
+## Endpoints
 
 - `GET /health`
 - `GET /v1/subway/network`
 - `GET /v1/subway/arrivals?stopId=A27&route=A`
+- `GET /v1/subway/arrival-board?lat=40.7&lon=-74.0`
 - `GET /v1/nyc-ferry/stops`
 - `GET /v1/nyc-ferry/arrivals?stop=17`
 
-Successful responses use the JSON shapes returned by `mta-js`. Requests are
-cached briefly and rate-limited; upstream errors are returned without exposing
-the API key or provider response.
-The station and route network is cached in service memory for 24 hours. On a
-cold start, the proxy requests the route list and each subway route pattern
-from mtaapi.dev to rebuild that cache. The mobile app gets one compact response
-instead of downloading the roughly 20 MB MTA GTFS archive. Train travel times
-are estimated from route stops; live arrivals are fetched separately.
+The subway network endpoint returns normalized station and route-pattern data.
+Arrival and ferry endpoints return provider data. Responses are cached for 15
+seconds; the subway network is cached in memory for 24 hours. Clients are
+rate-limited to 60 requests per minute. Upstream errors return a safe error
+message without exposing the API key or provider response.
 
-## Point the Flutter app at the new service
+On a cold start, the service loads the subway route list and route patterns
+from mtaapi.dev. The app uses that network to plan subway trips; travel times
+are estimates, while live arrivals are fetched separately.
 
-Build or run the app with the base URL Render assigns to the new service:
+## Connect the Flutter app
 
-```powershell
+Run the app with the base URL assigned to the deployed service:
+
+```sh
 flutter run --dart-define=MTA_TRANSIT_API_URL=https://YOUR-TRANSIT-SERVICE.onrender.com
 ```
 
