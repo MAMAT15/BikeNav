@@ -16,6 +16,7 @@ import 'auth_gateway.dart';
 import 'config.dart';
 import 'screens/add_path.dart';
 import 'screens/community_paths.dart';
+import 'services/mta_realtime_service.dart';
 import 'services/mta_subway_service.dart';
 import 'services/path_service.dart';
 import 'screens/route_preferences.dart';
@@ -1714,6 +1715,12 @@ class _MapScreenState extends State<MapScreen> {
   void _showMtaStationDetails(MtaStation station, MtaTrainLeg? nextLeg) {
     final data = _mtaSubwayData;
     if (data == null) return;
+    final liveArrivals = nextLeg == null
+        ? null
+        : MtaRealtimeService.instance.subwayArrivals(
+            stopId: station.id,
+            route: nextLeg.route,
+          );
     final departures = nextLeg == null
         ? const <MtaDeparture>[]
         : data.nextDepartures(
@@ -1760,6 +1767,82 @@ class _MapScreenState extends State<MapScreen> {
                   ],
                 ),
               const SizedBox(height: 12),
+              if (liveArrivals != null) ...[
+                Text(
+                  'Live ${nextLeg!.route} arrivals',
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                FutureBuilder<List<MtaRealtimeArrival>>(
+                  future: liveArrivals,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Center(
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'Live arrivals unavailable: ${snapshot.error}',
+                          style: const TextStyle(color: AppColors.muted),
+                        ),
+                      );
+                    }
+                    final live = snapshot.data ?? const [];
+                    if (live.isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('No live arrivals reported right now.'),
+                      );
+                    }
+                    return Column(
+                      children: [
+                        for (final arrival in live)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: CircleAvatar(
+                              radius: 16,
+                              backgroundColor: AppColors.blue,
+                              child: Text(
+                                arrival.route,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            title: Text(
+                              arrival.destination.isEmpty
+                                  ? 'Train arrival'
+                                  : arrival.destination,
+                            ),
+                            trailing: Text(
+                              arrival.minutes == 0
+                                  ? 'Now'
+                                  : '${arrival.minutes} min',
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const Divider(),
+              ],
+              if (nextLeg != null) ...[
+                Text(
+                  'Published schedule',
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+              ],
               if (nextLeg == null)
                 Text('Trip ends here at ${station.name}; no onward departures.')
               else if (departures.isEmpty)
@@ -1789,7 +1872,7 @@ class _MapScreenState extends State<MapScreen> {
                   ),
               const SizedBox(height: 4),
               const Text(
-                'Published schedule only; delays and service changes are not included.',
+                'Published timetable is a fallback and may not reflect delays or service changes.',
                 style: TextStyle(fontSize: 12, color: AppColors.muted),
               ),
             ],
@@ -1797,6 +1880,161 @@ class _MapScreenState extends State<MapScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _showNearbyFerryArrivals() async {
+    try {
+      final location = _currentLocation ?? await _getCurrentLocation();
+      final stops = await MtaRealtimeService.instance.ferryStops();
+      if (!mounted) return;
+      if (_currentLocation == null) {
+        setState(() => _currentLocation = location);
+      }
+
+      final nearest = [
+        for (final stop in stops)
+          (
+            stop: stop,
+            distance: const Distance().as(
+              LengthUnit.Meter,
+              location,
+              LatLng(stop.latitude, stop.longitude),
+            ),
+          ),
+      ]..sort((a, b) => a.distance.compareTo(b.distance));
+      final nearby = [
+        for (final entry in nearest.take(4))
+          (
+            stop: entry.stop,
+            distance: entry.distance,
+            arrivals: MtaRealtimeService.instance.ferryArrivals(entry.stop.id),
+          ),
+      ];
+
+      if (nearby.isEmpty) {
+        throw const MtaRealtimeApiException(
+          502,
+          'No NYC Ferry stops were returned.',
+        );
+      }
+
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.65,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  child: Text(
+                    'Nearby ferry arrivals',
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: [
+                      for (final entry in nearby) ...[
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(
+                            Icons.directions_boat,
+                            color: AppColors.blue,
+                          ),
+                          title: Text(entry.stop.name),
+                          subtitle: Text(
+                            '${(entry.distance / 1000).toStringAsFixed(1)} km away',
+                          ),
+                        ),
+                        FutureBuilder<List<MtaRealtimeArrival>>(
+                          future: entry.arrivals,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Padding(
+                                padding: EdgeInsets.only(bottom: 12),
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 16,
+                                  bottom: 12,
+                                ),
+                                child: Text(
+                                  'Arrivals unavailable: ${snapshot.error}',
+                                  style: const TextStyle(
+                                    color: AppColors.muted,
+                                  ),
+                                ),
+                              );
+                            }
+                            final arrivals = snapshot.data ?? const [];
+                            if (arrivals.isEmpty) {
+                              return const Padding(
+                                padding: EdgeInsets.only(left: 16, bottom: 12),
+                                child: Text('No upcoming arrivals reported.'),
+                              );
+                            }
+                            return Column(
+                              children: [
+                                for (final arrival in arrivals.take(3))
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: const EdgeInsets.only(
+                                      left: 16,
+                                    ),
+                                    title: Text(
+                                      arrival.route.isEmpty
+                                          ? 'Ferry'
+                                          : arrival.route,
+                                    ),
+                                    subtitle: Text(
+                                      arrival.destination.isEmpty
+                                          ? 'Live arrival'
+                                          : arrival.destination,
+                                    ),
+                                    trailing: Text(
+                                      arrival.minutes == 0
+                                          ? 'Now'
+                                          : '${arrival.minutes} min',
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        const Divider(),
+                      ],
+                      const Text(
+                        'Times are provided by the live NYC Ferry feed.',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    }
   }
 
   // Finds the next train leg that leaves the selected station.
@@ -2334,6 +2572,10 @@ class _MapScreenState extends State<MapScreen> {
                                 await _loadBikeProfile();
                                 return;
                               }
+                              if (action == 'ferry_arrivals') {
+                                await _showNearbyFerryArrivals();
+                                return;
+                              }
                               final navigator = Navigator.of(context);
                               await AuthService.signOut();
                               if (!mounted) return;
@@ -2366,6 +2608,14 @@ class _MapScreenState extends State<MapScreen> {
                                 child: ListTile(
                                   leading: Icon(Icons.pedal_bike),
                                   title: Text('Bike profile'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'ferry_arrivals',
+                                child: ListTile(
+                                  leading: Icon(Icons.directions_boat),
+                                  title: Text('Nearby ferry arrivals'),
                                   contentPadding: EdgeInsets.zero,
                                 ),
                               ),

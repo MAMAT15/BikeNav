@@ -1,0 +1,21 @@
+{
+  "name": "bikenav-transit-api",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx --tsconfig tsconfig.runtime.json src/server.ts",
+    "test": "tsx --tsconfig tsconfig.runtime.json --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "mta-js": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

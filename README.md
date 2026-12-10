@@ -453,7 +453,8 @@ build/app/outputs/flutter-apk/app-release.apk
 - Supabase is used for account authentication.
 - Bike profiles are currently stored locally using SharedPreferences.
 - Community paths are currently stored locally through PathService. Server-side community path storage is not yet integrated.
-- The MTA timetable uses published schedule data, not real-time train arrivals or service alerts.
+- Route planning uses the published MTA timetable; optional live subway and ferry arrivals are separate.
+- Optional live subway and NYC Ferry arrivals use a separate, database-free proxy. See [`transit-api/README.md`](./transit-api/README.md) to deploy it independently and configure `MTA_TRANSIT_API_URL`.
 - Place search uses Photon, and bicycle routes are requested from Valhalla.
 - The map uses OpenStreetMap-based map tiles. Follow the tile provider's usage policy when deploying the app to more users.
 
